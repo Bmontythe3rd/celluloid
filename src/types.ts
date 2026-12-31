@@ -1,6 +1,5 @@
 export interface MovieLog {
   id: string;
-  ownerId: string;
   title: string;
   releaseYear: number;
   watchedDate: string; // YYYY-MM-DD
@@ -20,13 +19,12 @@ export interface MovieLog {
   updatedAt: string;
 }
 
-export type MovieLogDraft = Omit<MovieLog, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>;
+export type MovieLogDraft = Omit<MovieLog, 'id' | 'createdAt' | 'updatedAt'>;
 
-export interface UserPreference {
-  ownerId: string;
+export interface UserSettings {
   annualGoal: number;
   tmdbApiKey: string;
-  updatedAt: string;
+  hasServerTmdbKey: boolean;
 }
 
 export interface SearchMovieResult {

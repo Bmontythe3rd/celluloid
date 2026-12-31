@@ -1,18 +1,15 @@
 package com.celluloid.app.ui
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.celluloid.app.data.CatalogRepository
-import com.celluloid.app.data.CelluloidRepository
+import com.celluloid.app.data.CelluloidApiClient
 import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
-import com.celluloid.app.model.PREVIEW_LOGS
 import com.celluloid.app.model.SearchMovieResult
-import com.celluloid.app.model.UserPreference
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.firestore.ListenerRegistration
+import com.celluloid.app.model.UserSettings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,10 +22,12 @@ import java.time.LocalDate
 enum class ViewLayout { GRID, JOURNAL }
 
 data class CelluloidUiState(
-    val user: FirebaseUser? = null,
+    val serverUrl: String = "",
+    val connected: Boolean = false,
+    val loading: Boolean = false,
     val logs: List<MovieLog> = emptyList(),
-    val preferences: UserPreference = UserPreference(),
-    val selectedYear: Int? = LocalDate.now().year, // null means All Years
+    val settings: UserSettings = UserSettings(),
+    val selectedYear: Int? = LocalDate.now().year,
     val selectedMonth: Int? = null,
     val viewLayout: ViewLayout = ViewLayout.GRID,
     val searchQuery: String = "",
@@ -39,14 +38,11 @@ data class CelluloidUiState(
     val errorMessage: String? = null,
     val statusMessage: String? = null,
 ) {
-    val isPreview: Boolean get() = user == null
-    val activeLogs: List<MovieLog> get() = if (isPreview) PREVIEW_LOGS else logs
-
     val yearCounts: List<Pair<Int, Int>>
         get() {
             val map = linkedMapOf<Int, Int>()
             map[LocalDate.now().year] = 0
-            for (log in activeLogs) {
+            for (log in logs) {
                 if (log.watchedYear >= 1900) {
                     map[log.watchedYear] = (map[log.watchedYear] ?: 0) + 1
                 }
@@ -55,7 +51,7 @@ data class CelluloidUiState(
         }
 
     val yearScopedLogs: List<MovieLog>
-        get() = if (selectedYear == null) activeLogs else activeLogs.filter { it.watchedYear == selectedYear }
+        get() = if (selectedYear == null) logs else logs.filter { it.watchedYear == selectedYear }
 
     val monthlyCounts: List<Int>
         get() {
@@ -70,7 +66,8 @@ data class CelluloidUiState(
         get() {
             val q = searchQuery.trim().lowercase()
             return yearScopedLogs.filter { log ->
-                val matchMonth = selectedMonth == null || Formatters.extractMonthIndex(log.watchedDate) == selectedMonth
+                val matchMonth =
+                    selectedMonth == null || Formatters.extractMonthIndex(log.watchedDate) == selectedMonth
                 val matchFav = !onlyFavorites || log.liked
                 val matchRewatch = !onlyRewatches || log.rewatch
                 val matchQuery = q.isEmpty() ||
@@ -83,57 +80,89 @@ data class CelluloidUiState(
         }
 }
 
-class CelluloidViewModel(
-    private val repo: CelluloidRepository = CelluloidRepository(),
-    private val catalogRepo: CatalogRepository = CatalogRepository(),
-) : ViewModel() {
-
-    private val _uiState = MutableStateFlow(CelluloidUiState(user = repo.auth.currentUser))
-    val uiState: StateFlow<CelluloidUiState> = _uiState.asStateFlow()
-
-    private var logsListener: ListenerRegistration? = null
-    private var prefsListener: ListenerRegistration? = null
+class CelluloidViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences("celluloid_prefs", Context.MODE_PRIVATE)
+    private val api = CelluloidApiClient()
     private var searchJob: Job? = null
 
-    private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-        val nextUser = firebaseAuth.currentUser
-        detachListeners()
-        _uiState.update {
-            it.copy(
-                user = nextUser,
-                logs = if (nextUser == null) emptyList() else it.logs,
-                preferences = if (nextUser == null) UserPreference() else it.preferences,
-                errorMessage = null,
-            )
-        }
-        if (nextUser != null) {
-            attachListeners(nextUser.uid)
-        }
-    }
+    private val _uiState = MutableStateFlow(
+        CelluloidUiState(serverUrl = prefs.getString("server_url", "") ?: "")
+    )
+    val uiState: StateFlow<CelluloidUiState> = _uiState.asStateFlow()
 
     init {
-        repo.auth.addAuthStateListener(authListener)
-        repo.auth.currentUser?.let { attachListeners(it.uid) }
+        if (_uiState.value.serverUrl.isNotBlank()) {
+            refreshArchive()
+        }
     }
 
-    private fun attachListeners(uid: String) {
-        logsListener = repo.observeMovieLogs(
-            ownerId = uid,
-            onData = { logs -> _uiState.update { it.copy(logs = logs, errorMessage = null) } },
-            onError = { err -> _uiState.update { it.copy(errorMessage = err) } },
-        )
-        prefsListener = repo.observePreferences(
-            ownerId = uid,
-            onData = { prefs -> _uiState.update { it.copy(preferences = prefs) } },
-            onError = { err -> _uiState.update { it.copy(errorMessage = err) } },
-        )
+    fun connectServer(rawUrl: String, onConnected: (() -> Unit)? = null) {
+        val normalized = api.normalizeBaseUrl(rawUrl)
+        if (normalized.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Enter your Tailscale server URL (e.g. http://100.x.y.z:8080).") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true, errorMessage = null) }
+            runCatching {
+                val ok = api.checkHealth(normalized)
+                if (!ok) throw IllegalStateException("Server did not respond with a healthy status.")
+                prefs.edit().putString("server_url", normalized).apply()
+                val logs = api.fetchLogs(normalized)
+                val settings = api.fetchSettings(normalized)
+                Triple(normalized, logs, settings)
+            }.onSuccess { (url, logs, settings) ->
+                _uiState.update {
+                    it.copy(
+                        serverUrl = url,
+                        connected = true,
+                        loading = false,
+                        logs = logs,
+                        settings = settings,
+                        statusMessage = "Connected to $url",
+                    )
+                }
+                onConnected?.invoke()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        loading = false,
+                        connected = false,
+                        errorMessage = err.message ?: "Could not reach Celluloid server over Tailscale.",
+                    )
+                }
+            }
+        }
     }
 
-    private fun detachListeners() {
-        logsListener?.remove()
-        prefsListener?.remove()
-        logsListener = null
-        prefsListener = null
+    fun refreshArchive() {
+        val url = _uiState.value.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true, errorMessage = null) }
+            runCatching {
+                val logs = api.fetchLogs(url)
+                val settings = api.fetchSettings(url)
+                logs to settings
+            }.onSuccess { (logs, settings) ->
+                _uiState.update {
+                    it.copy(
+                        connected = true,
+                        loading = false,
+                        logs = logs,
+                        settings = settings,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        loading = false,
+                        connected = false,
+                        errorMessage = err.message ?: "Could not reach Celluloid server.",
+                    )
+                }
+            }
+        }
     }
 
     fun selectYear(year: Int?) {
@@ -166,53 +195,58 @@ class CelluloidViewModel(
         _uiState.update { it.copy(errorMessage = null, statusMessage = null) }
     }
 
-    fun reportError(message: String) {
-        _uiState.update { it.copy(errorMessage = message) }
-    }
-
     fun searchCatalog(query: String) {
         searchJob?.cancel()
-        if (query.trim().length < 2) {
+        val url = _uiState.value.serverUrl
+        if (url.isBlank() || query.trim().length < 2) {
             _uiState.update { it.copy(catalogResults = emptyList(), catalogSearching = false) }
             return
         }
         searchJob = viewModelScope.launch {
             delay(260)
             _uiState.update { it.copy(catalogSearching = true) }
-            val key = _uiState.value.preferences.tmdbApiKey
-            val results = catalogRepo.searchMovies(query, key)
+            val results = runCatching { api.searchMovies(url, query) }.getOrDefault(emptyList())
             _uiState.update { it.copy(catalogResults = results, catalogSearching = false) }
         }
     }
 
     suspend fun enrichSelection(item: SearchMovieResult): SearchMovieResult {
-        val key = _uiState.value.preferences.tmdbApiKey
-        if (item.source == "tmdb" && item.tmdbId > 0 && key.isNotBlank()) {
-            return catalogRepo.fetchTmdbDetails(item.tmdbId, key) ?: item
+        val url = _uiState.value.serverUrl
+        if (url.isNotBlank() && item.source == "tmdb" && item.tmdbId > 0) {
+            return api.fetchTmdbDetails(url, item.tmdbId) ?: item
         }
         return item
     }
 
     fun saveMovie(existing: MovieLog?, draft: MovieLogDraft, onDone: () -> Unit) {
-        val uid = repo.auth.currentUser?.uid
-        if (uid == null) {
-            _uiState.update { it.copy(errorMessage = "Sign in with Google to save films to your archive.") }
+        val url = _uiState.value.serverUrl
+        if (url.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Connect to your Tailscale Celluloid server first.") }
             return
         }
         viewModelScope.launch {
             runCatching {
                 if (existing != null) {
-                    repo.updateMovieLog(existing.id, uid, existing.createdAt, draft)
+                    api.updateLog(url, existing.id, draft)
                 } else {
-                    repo.createMovieLog(uid, draft)
-                    _uiState.update {
-                        it.copy(
-                            selectedYear = Formatters.extractYear(draft.watchedDate),
-                            selectedMonth = null,
+                    api.createLog(url, draft)
+                }
+            }.onSuccess { saved ->
+                _uiState.update { state ->
+                    val nextLogs = if (existing != null) {
+                        state.logs.map { if (it.id == saved.id) saved else it }
+                    } else {
+                        (listOf(saved) + state.logs).sortedWith(
+                            compareByDescending<MovieLog> { it.watchedDate }
+                                .thenByDescending { it.createdAt }
                         )
                     }
+                    state.copy(
+                        logs = nextLogs,
+                        selectedYear = if (existing == null) saved.watchedYear else state.selectedYear,
+                        selectedMonth = if (existing == null) null else state.selectedMonth,
+                    )
                 }
-            }.onSuccess {
                 onDone()
             }.onFailure { err ->
                 _uiState.update { it.copy(errorMessage = err.message ?: "Could not save film.") }
@@ -221,39 +255,48 @@ class CelluloidViewModel(
     }
 
     fun deleteMovie(logId: String, onDone: () -> Unit) {
-        if (repo.auth.currentUser == null) return
+        val url = _uiState.value.serverUrl
+        if (url.isBlank()) return
         viewModelScope.launch {
-            runCatching { repo.deleteMovieLog(logId) }
-                .onSuccess { onDone() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
-        }
-    }
-
-    fun savePreferences(annualGoal: Int, tmdbApiKey: String, onDone: () -> Unit) {
-        val uid = repo.auth.currentUser?.uid
-        if (uid == null) {
-            _uiState.update { it.copy(errorMessage = "Sign in with Google to save settings.") }
-            return
-        }
-        viewModelScope.launch {
-            runCatching { repo.savePreferences(uid, annualGoal, tmdbApiKey) }
+            runCatching { api.deleteLog(url, logId) }
                 .onSuccess {
-                    _uiState.update { it.copy(statusMessage = "Settings synced across devices.") }
+                    _uiState.update { it.copy(logs = it.logs.filterNot { log -> log.id == logId }) }
                     onDone()
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Could not save settings.") }
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Could not delete film.") }
                 }
         }
     }
 
-    fun signOut() {
-        repo.auth.signOut()
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        repo.auth.removeAuthStateListener(authListener)
-        detachListeners()
+    fun saveSettings(serverUrl: String, annualGoal: Int, tmdbApiKey: String, onDone: () -> Unit) {
+        val normalized = api.normalizeBaseUrl(serverUrl)
+        if (normalized.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Server URL cannot be empty.") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                prefs.edit().putString("server_url", normalized).apply()
+                val updatedSettings = api.saveSettings(normalized, annualGoal, tmdbApiKey)
+                val logs = api.fetchLogs(normalized)
+                Triple(normalized, updatedSettings, logs)
+            }.onSuccess { (url, updatedSettings, logs) ->
+                _uiState.update {
+                    it.copy(
+                        serverUrl = url,
+                        connected = true,
+                        settings = updatedSettings,
+                        logs = logs,
+                        statusMessage = "Settings saved to server.",
+                    )
+                }
+                onDone()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = err.message ?: "Could not save settings to server.")
+                }
+            }
+        }
     }
 }

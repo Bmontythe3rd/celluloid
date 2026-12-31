@@ -1,0 +1,16 @@
+services:
+  celluloid:
+    build: .
+    container_name: celluloid
+    restart: unless-stopped
+    ports:
+      # Bind to all interfaces (or replace with your Tailscale IP, e.g. 100.x.y.z:8080:8080)
+      - "8080:8080"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8080
+      - DATA_DIR=/app/data
+      # Optional: set your TMDB API key or Read Access Token here, or configure it in the app Settings UI
+      # - TMDB_API_KEY=your_tmdb_key_here
+    volumes:
+      - ./data:/app/data

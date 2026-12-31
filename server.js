@@ -1,12 +1,23 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  createMovieLog,
+  deleteMovieLog,
+  getDatabasePath,
+  getEffectiveTmdbKey,
+  getSettings,
+  importMovieLogs,
+  listMovieLogs,
+  saveSettings,
+  updateMovieLog,
+} from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '5mb' }));
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
@@ -15,7 +26,6 @@ const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
 function getTmdbAuth(key) {
   const trimmed = typeof key === 'string' ? key.trim() : '';
   if (!trimmed) return null;
-  // v4 Read Access Tokens are JWTs (contain two dots and start with eyJ or are > 60 chars)
   const isBearer = trimmed.includes('.') || trimmed.length > 60;
   return { token: trimmed, isBearer };
 }
@@ -86,17 +96,81 @@ async function searchItunesMovies(query) {
   });
 }
 
+// Health check
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok' });
+  res.json({ status: 'ok', app: 'celluloid', storage: 'sqlite' });
 });
 
+// Watch logs CRUD
+app.get('/api/logs', (req, res) => {
+  const yearParam = req.query.year ? Number.parseInt(String(req.query.year), 10) : null;
+  const logs = listMovieLogs(Number.isInteger(yearParam) ? yearParam : null);
+  res.json({ logs });
+});
+
+app.post('/api/logs', (req, res) => {
+  try {
+    const log = createMovieLog(req.body);
+    res.status(201).json({ log });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid movie log' });
+  }
+});
+
+app.post('/api/logs/import', (req, res) => {
+  const items = Array.isArray(req.body?.logs) ? req.body.logs : [];
+  if (items.length === 0) {
+    return res.status(400).json({ error: 'No movie entries provided for import' });
+  }
+  try {
+    const created = importMovieLogs(items);
+    res.status(201).json({ imported: created.length, logs: created });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Import failed' });
+  }
+});
+
+app.put('/api/logs/:id', (req, res) => {
+  try {
+    const updated = updateMovieLog(req.params.id, req.body);
+    if (!updated) {
+      return res.status(404).json({ error: 'Watch entry not found' });
+    }
+    res.json({ log: updated });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not update entry' });
+  }
+});
+
+app.delete('/api/logs/:id', (req, res) => {
+  const deleted = deleteMovieLog(req.params.id);
+  if (!deleted) {
+    return res.status(404).json({ error: 'Watch entry not found' });
+  }
+  res.json({ deleted: true });
+});
+
+// Personal settings (annual goal & optional TMDB key)
+app.get('/api/settings', (_req, res) => {
+  res.json(getSettings());
+});
+
+app.put('/api/settings', (req, res) => {
+  const updated = saveSettings({
+    annualGoal: req.body?.annualGoal,
+    tmdbApiKey: req.body?.tmdbApiKey,
+  });
+  res.json(updated);
+});
+
+// Movie catalog search (TMDB if configured, otherwise built-in keyless catalog)
 app.get('/api/movies/search', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (query.length < 1 || query.length > 120) {
     return res.json({ source: 'none', results: [] });
   }
 
-  const tmdbAuth = getTmdbAuth(req.get('x-tmdb-key') || '');
+  const tmdbAuth = getTmdbAuth(getEffectiveTmdbKey(req.get('x-tmdb-key') || ''));
 
   if (tmdbAuth) {
     try {
@@ -125,7 +199,6 @@ app.get('/api/movies/search', async (req, res) => {
         }));
       return res.json({ source: 'tmdb', results });
     } catch (err) {
-      // Fall back to keyless catalog search if TMDB key is invalid or unreachable
       try {
         const fallback = await searchItunesMovies(query);
         return res.json({
@@ -156,9 +229,9 @@ app.get('/api/movies/tmdb/:id', async (req, res) => {
   if (!Number.isInteger(movieId) || movieId <= 0) {
     return res.status(400).json({ error: 'Invalid TMDB movie ID' });
   }
-  const tmdbAuth = getTmdbAuth(req.get('x-tmdb-key') || '');
+  const tmdbAuth = getTmdbAuth(getEffectiveTmdbKey(req.get('x-tmdb-key') || ''));
   if (!tmdbAuth) {
-    return res.status(400).json({ error: 'TMDB API key header required' });
+    return res.status(400).json({ error: 'TMDB API key not configured' });
   }
 
   try {
@@ -202,8 +275,8 @@ app.get('*', (_req, res) => {
 });
 
 const port = Number.parseInt(process.env.PORT || '8080', 10);
-const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+const host = process.env.HOST || '0.0.0.0';
 
 app.listen(port, host, () => {
-  console.log(`Celluloid listening on http://localhost:${port}`);
+  console.log(`Celluloid listening on http://${host}:${port} (SQLite: ${getDatabasePath()})`);
 });

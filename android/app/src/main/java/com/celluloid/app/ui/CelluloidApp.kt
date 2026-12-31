@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -37,8 +36,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -64,7 +63,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -105,15 +103,13 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CelluloidApp(
-    viewModel: CelluloidViewModel,
-    onSignInClick: () -> Unit,
-) {
+fun CelluloidApp(viewModel: CelluloidViewModel) {
     val state by viewModel.uiState.collectAsState()
     var showLogSheet by remember { mutableStateOf(false) }
     var editingLog by remember { mutableStateOf<MovieLog?>(null) }
     var selectedLog by remember { mutableStateOf<MovieLog?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var connectInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
 
     Scaffold(
         containerColor = ObsidianBg,
@@ -131,31 +127,29 @@ fun CelluloidApp(
                     )
                 },
                 actions = {
+                    if (state.serverUrl.isNotBlank()) {
+                        IconButton(onClick = { viewModel.refreshArchive() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = SecondaryText)
+                        }
+                    }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings", tint = SecondaryText)
-                    }
-                    if (state.user != null) {
-                        IconButton(onClick = { viewModel.signOut() }) {
-                            Icon(Icons.Default.Logout, contentDescription = "Sign out", tint = SecondaryText)
-                        }
-                    } else {
-                        TextButton(onClick = onSignInClick) {
-                            Text("Sign in", color = CelluloidAmber, fontWeight = FontWeight.SemiBold)
-                        }
                     }
                 },
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    editingLog = null
-                    showLogSheet = true
-                },
-                containerColor = CelluloidAmber,
-                contentColor = ObsidianBg,
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Log film")
+            if (state.connected) {
+                FloatingActionButton(
+                    onClick = {
+                        editingLog = null
+                        showLogSheet = true
+                    },
+                    containerColor = CelluloidAmber,
+                    contentColor = ObsidianBg,
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Log film")
+                }
             }
         },
     ) { innerPadding ->
@@ -171,35 +165,6 @@ fun CelluloidApp(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (state.isPreview) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        color = ElevatedSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, HairlineBorder),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "Preview Archive — Sign in with Google to save your own yearly film log.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SecondaryText,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            TextButton(onClick = onSignInClick) {
-                                Text("Sign in", color = CelluloidAmber)
-                            }
-                        }
-                    }
-                }
-            }
-
             state.errorMessage?.let { err ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Surface(
@@ -220,13 +185,68 @@ fun CelluloidApp(
                 }
             }
 
+            if (!state.connected) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Surface(
+                        color = ElevatedSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "Connect to Your Server",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = WarmIvory,
+                            )
+                            Text(
+                                text = "Enter your Celluloid server address on Tailscale (for example, http://100.x.y.z:8080 or https://celluloid.your-tailnet.ts.net).",
+                                color = SecondaryText,
+                                fontSize = 13.sp,
+                            )
+                            OutlinedTextField(
+                                value = connectInput,
+                                onValueChange = { connectInput = it },
+                                label = { Text("Tailscale Server URL") },
+                                placeholder = { Text("http://100.x.y.z:8080") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                onClick = { viewModel.connectServer(connectInput) },
+                                enabled = !state.loading,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CelluloidAmber,
+                                    contentColor = ObsidianBg,
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                            ) {
+                                if (state.loading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ObsidianBg,
+                                    )
+                                } else {
+                                    Text("Connect", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+                return@LazyVerticalGrid
+            }
+
             // Year Rail
             item(span = { GridItemSpan(maxLineSpan) }) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         YearTabChip(
                             label = "All Years",
-                            count = state.activeLogs.size,
+                            count = state.logs.size,
                             selected = state.selectedYear == null,
                             onClick = { viewModel.selectYear(null) },
                         )
@@ -247,7 +267,7 @@ fun CelluloidApp(
                 YearlySummaryCard(
                     selectedYear = state.selectedYear,
                     logs = state.yearScopedLogs,
-                    annualGoal = state.preferences.annualGoal,
+                    annualGoal = state.settings.annualGoal,
                     monthlyCounts = state.monthlyCounts,
                     selectedMonth = state.selectedMonth,
                     onToggleMonth = { viewModel.toggleMonth(it) },
@@ -350,19 +370,16 @@ fun CelluloidApp(
         LogFilmSheet(
             existingLog = editingLog,
             viewModel = viewModel,
-            isSignedIn = state.user != null,
             onDismiss = {
                 showLogSheet = false
                 editingLog = null
             },
-            onRequireSignIn = onSignInClick,
         )
     }
 
     selectedLog?.let { log ->
         FilmDetailSheet(
             log = log,
-            isPreview = state.isPreview,
             onDismiss = { selectedLog = null },
             onEdit = {
                 selectedLog = null
@@ -377,14 +394,14 @@ fun CelluloidApp(
 
     if (showSettings) {
         SettingsSheet(
-            initialGoal = state.preferences.annualGoal,
-            initialTmdbKey = state.preferences.tmdbApiKey,
-            isSignedIn = state.user != null,
+            initialServerUrl = state.serverUrl,
+            initialGoal = state.settings.annualGoal,
+            initialTmdbKey = state.settings.tmdbApiKey,
+            hasServerTmdbKey = state.settings.hasServerTmdbKey,
             onDismiss = { showSettings = false },
-            onSave = { goal, key ->
-                viewModel.savePreferences(goal, key) { showSettings = false }
+            onSave = { url, goal, key ->
+                viewModel.saveSettings(url, goal, key) { showSettings = false }
             },
-            onRequireSignIn = onSignInClick,
         )
     }
 }
@@ -496,7 +513,6 @@ private fun YearlySummaryCard(
 
             HorizontalDivider(color = HairlineBorder)
 
-            // 12-Month Cadence Sparkbars
             Row(
                 modifier = Modifier.fillMaxWidth().height(64.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -681,7 +697,13 @@ private fun JournalRowCard(log: MovieLog, onClick: () -> Unit) {
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(log.title, color = WarmIvory, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false))
+                    Text(
+                        log.title,
+                        color = WarmIvory,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     if (log.releaseYear > 0) {
                         Text(log.releaseYear.toString(), color = MutedText, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                     }
@@ -731,9 +753,7 @@ private fun StarRow(rating: Double, starSize: Int) {
 private fun LogFilmSheet(
     existingLog: MovieLog?,
     viewModel: CelluloidViewModel,
-    isSignedIn: Boolean,
     onDismiss: () -> Unit,
-    onRequireSignIn: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
     val scope = rememberCoroutineScope()
@@ -881,7 +901,6 @@ private fun LogFilmSheet(
                 )
             }
 
-            // Interactive Half-Star Selector
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Rating: ${if (rating > 0.0) Formatters.formatRating(rating) else "Unrated"}", color = SecondaryText, fontSize = 12.sp)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -947,10 +966,6 @@ private fun LogFilmSheet(
 
             Button(
                 onClick = {
-                    if (!isSignedIn) {
-                        onRequireSignIn()
-                        return@Button
-                    }
                     if (title.isBlank()) return@Button
                     val draft = MovieLogDraft(
                         title = title,
@@ -974,7 +989,7 @@ private fun LogFilmSheet(
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
                 Text(
-                    if (isSignedIn) (if (existingLog != null) "Save Changes" else "Save to Log") else "Sign in with Google to Save",
+                    if (existingLog != null) "Save Changes" else "Save to Log",
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -987,7 +1002,6 @@ private fun LogFilmSheet(
 @Composable
 private fun FilmDetailSheet(
     log: MovieLog,
-    isPreview: Boolean,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -1043,22 +1057,20 @@ private fun FilmDetailSheet(
                 Text(log.review, color = WarmIvory, fontSize = 14.sp, lineHeight = 22.sp)
             }
 
-            if (!isPreview) {
-                HorizontalDivider(color = HairlineBorder)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    OutlinedButton(onClick = onDelete) {
-                        Icon(Icons.Default.Delete, contentDescription = null, tint = CinemaCrimson, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Delete", color = CinemaCrimson)
-                    }
-                    Button(
-                        onClick = onEdit,
-                        colors = ButtonDefaults.buttonColors(containerColor = CelluloidAmber, contentColor = ObsidianBg),
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Edit")
-                    }
+            HorizontalDivider(color = HairlineBorder)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                OutlinedButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = null, tint = CinemaCrimson, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Delete", color = CinemaCrimson)
+                }
+                Button(
+                    onClick = onEdit,
+                    colors = ButtonDefaults.buttonColors(containerColor = CelluloidAmber, contentColor = ObsidianBg),
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Edit")
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -1069,13 +1081,14 @@ private fun FilmDetailSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsSheet(
+    initialServerUrl: String,
     initialGoal: Int,
     initialTmdbKey: String,
-    isSignedIn: Boolean,
+    hasServerTmdbKey: Boolean,
     onDismiss: () -> Unit,
-    onSave: (Int, String) -> Unit,
-    onRequireSignIn: () -> Unit,
+    onSave: (String, Int, String) -> Unit,
 ) {
+    var serverUrl by remember { mutableStateOf(initialServerUrl) }
     var goalText by remember { mutableStateOf(initialGoal.toString()) }
     var tmdbKey by remember { mutableStateOf(initialTmdbKey) }
 
@@ -1086,7 +1099,15 @@ private fun SettingsSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Archive Settings", style = MaterialTheme.typography.headlineMedium, color = WarmIvory)
+            Text("Server & Archive Settings", style = MaterialTheme.typography.headlineMedium, color = WarmIvory)
+            OutlinedTextField(
+                value = serverUrl,
+                onValueChange = { serverUrl = it },
+                label = { Text("Tailscale Server URL") },
+                placeholder = { Text("http://100.x.y.z:8080") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             OutlinedTextField(
                 value = goalText,
                 onValueChange = { goalText = it },
@@ -1098,26 +1119,23 @@ private fun SettingsSheet(
                 value = tmdbKey,
                 onValueChange = { tmdbKey = it },
                 label = { Text("TMDB API Key or Read Access Token (optional)") },
+                placeholder = {
+                    Text(if (hasServerTmdbKey) "Active via server env var" else "Paste TMDB key")
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                "Saved privately to your account so both Web and Android auto-fill posters, directors, and runtimes from TMDB.",
+                "Saved on your Celluloid server so both Web and Android share the exact same watch archive and TMDB configuration.",
                 color = SecondaryText,
                 fontSize = 12.sp,
             )
             Button(
-                onClick = {
-                    if (!isSignedIn) {
-                        onRequireSignIn()
-                        return@Button
-                    }
-                    onSave(goalText.toIntOrNull() ?: 52, tmdbKey)
-                },
+                onClick = { onSave(serverUrl, goalText.toIntOrNull() ?: 52, tmdbKey) },
                 colors = ButtonDefaults.buttonColors(containerColor = CelluloidAmber, contentColor = ObsidianBg),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
-                Text(if (isSignedIn) "Save Settings" else "Sign in with Google to Save", fontWeight = FontWeight.SemiBold)
+                Text("Save & Sync", fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(24.dp))
         }

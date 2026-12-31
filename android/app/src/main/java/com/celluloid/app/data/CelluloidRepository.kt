@@ -3,153 +3,205 @@ package com.celluloid.app.data
 import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
-import com.celluloid.app.model.UserPreference
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.ListenerRegistration
-import kotlinx.coroutines.tasks.await
-import java.time.Instant
+import com.celluloid.app.model.SearchMovieResult
+import com.celluloid.app.model.UserSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
-class CelluloidRepository(
-    val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        FirebaseApp.getInstance(),
-        DATABASE_ID
-    ),
-) {
-    companion object {
-        const val DATABASE_ID = "celluloid-db"
-        private const val LOGS_COLLECTION = "movie_logs"
-        private const val PREFS_COLLECTION = "user_preferences"
+class CelluloidApiClient {
+    fun normalizeBaseUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            trimmed
+        } else {
+            "http://$trimmed"
+        }
     }
 
-    fun observeMovieLogs(
-        ownerId: String,
-        onData: (List<MovieLog>) -> Unit,
-        onError: (String) -> Unit,
-    ): ListenerRegistration {
-        return db.collection(LOGS_COLLECTION)
-            .whereEqualTo("ownerId", ownerId)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    onError(error.message ?: "Failed to load movie logs")
-                    return@addSnapshotListener
-                }
-                val docs = snapshot?.documents ?: emptyList()
-                val logs = docs.map { doc ->
-                    MovieLog(
-                        id = doc.id,
-                        ownerId = doc.getString("ownerId") ?: ownerId,
-                        title = doc.getString("title") ?: "",
-                        releaseYear = (doc.getLong("releaseYear") ?: 0L).toInt(),
-                        watchedDate = doc.getString("watchedDate") ?: "",
-                        watchedYear = (doc.getLong("watchedYear") ?: 0L).toInt(),
-                        rating = doc.getDouble("rating") ?: 0.0,
-                        review = doc.getString("review") ?: "",
-                        director = doc.getString("director") ?: "",
-                        posterUrl = doc.getString("posterUrl") ?: "",
-                        backdropUrl = doc.getString("backdropUrl") ?: "",
-                        runtimeMinutes = (doc.getLong("runtimeMinutes") ?: 0L).toInt(),
-                        genres = (doc.get("genres") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
-                        tags = (doc.get("tags") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
-                        tmdbId = (doc.getLong("tmdbId") ?: 0L).toInt(),
-                        rewatch = doc.getBoolean("rewatch") ?: false,
-                        liked = doc.getBoolean("liked") ?: false,
-                        createdAt = doc.getString("createdAt") ?: "",
-                        updatedAt = doc.getString("updatedAt") ?: "",
-                    )
-                }.sortedWith(
-                    compareByDescending<MovieLog> { it.watchedDate }
-                        .thenByDescending { it.createdAt }
-                )
-                onData(logs)
-            }
+    suspend fun checkHealth(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        if (normalized.isEmpty()) return@withContext false
+        val json = requestJson("GET", "$normalized/api/health")
+        json.optString("status") == "ok"
     }
 
-    fun observePreferences(
-        ownerId: String,
-        onData: (UserPreference) -> Unit,
-        onError: (String) -> Unit,
-    ): ListenerRegistration {
-        return db.collection(PREFS_COLLECTION)
-            .document(ownerId)
-            .addSnapshotListener { snap, error ->
-                if (error != null) {
-                    onError(error.message ?: "Failed to load preferences")
-                    return@addSnapshotListener
-                }
-                if (snap == null || !snap.exists()) {
-                    onData(UserPreference(ownerId = ownerId, annualGoal = 52, tmdbApiKey = ""))
-                    return@addSnapshotListener
-                }
-                onData(
-                    UserPreference(
-                        ownerId = ownerId,
-                        annualGoal = (snap.getLong("annualGoal") ?: 52L).toInt(),
-                        tmdbApiKey = snap.getString("tmdbApiKey") ?: "",
-                        updatedAt = snap.getString("updatedAt") ?: "",
-                    )
-                )
-            }
+    suspend fun fetchLogs(baseUrl: String): List<MovieLog> = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val json = requestJson("GET", "$normalized/api/logs")
+        val arr = json.optJSONArray("logs") ?: JSONArray()
+        val list = mutableListOf<MovieLog>()
+        for (i in 0 until arr.length()) {
+            list.add(parseMovieLog(arr.getJSONObject(i)))
+        }
+        list
     }
 
-    suspend fun createMovieLog(ownerId: String, draft: MovieLogDraft) {
-        val now = Instant.now().toString()
-        val payload = buildPayload(ownerId, draft, createdAt = now, updatedAt = now)
-        db.collection(LOGS_COLLECTION).add(payload).await()
+    suspend fun createLog(baseUrl: String, draft: MovieLogDraft): MovieLog = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val json = requestJson("POST", "$normalized/api/logs", draftToJson(draft))
+        parseMovieLog(json.getJSONObject("log"))
     }
 
-    suspend fun updateMovieLog(logId: String, ownerId: String, createdAt: String, draft: MovieLogDraft) {
-        val payload = buildPayload(ownerId, draft, createdAt = createdAt, updatedAt = Instant.now().toString())
-        db.collection(LOGS_COLLECTION).document(logId).set(payload).await()
+    suspend fun updateLog(baseUrl: String, logId: String, draft: MovieLogDraft): MovieLog =
+        withContext(Dispatchers.IO) {
+            val normalized = normalizeBaseUrl(baseUrl)
+            val encodedId = URLEncoder.encode(logId, "UTF-8")
+            val json = requestJson("PUT", "$normalized/api/logs/$encodedId", draftToJson(draft))
+            parseMovieLog(json.getJSONObject("log"))
+        }
+
+    suspend fun deleteLog(baseUrl: String, logId: String) = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val encodedId = URLEncoder.encode(logId, "UTF-8")
+        requestJson("DELETE", "$normalized/api/logs/$encodedId")
     }
 
-    suspend fun deleteMovieLog(logId: String) {
-        db.collection(LOGS_COLLECTION).document(logId).delete().await()
-    }
-
-    suspend fun savePreferences(ownerId: String, annualGoal: Int, tmdbApiKey: String) {
-        val payload = hashMapOf(
-            "ownerId" to ownerId,
-            "annualGoal" to annualGoal.coerceIn(0, 1000),
-            "tmdbApiKey" to tmdbApiKey.trim().take(300),
-            "updatedAt" to Instant.now().toString(),
+    suspend fun fetchSettings(baseUrl: String): UserSettings = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val json = requestJson("GET", "$normalized/api/settings")
+        UserSettings(
+            annualGoal = json.optInt("annualGoal", 52),
+            tmdbApiKey = json.optString("tmdbApiKey", ""),
+            hasServerTmdbKey = json.optBoolean("hasServerTmdbKey", false),
         )
-        db.collection(PREFS_COLLECTION).document(ownerId).set(payload).await()
     }
 
-    private fun buildPayload(
-        ownerId: String,
-        draft: MovieLogDraft,
-        createdAt: String,
-        updatedAt: String,
-    ): HashMap<String, Any> {
+    suspend fun saveSettings(baseUrl: String, annualGoal: Int, tmdbApiKey: String): UserSettings =
+        withContext(Dispatchers.IO) {
+            val normalized = normalizeBaseUrl(baseUrl)
+            val body = JSONObject().apply {
+                put("annualGoal", annualGoal.coerceIn(0, 1000))
+                put("tmdbApiKey", tmdbApiKey.trim().take(300))
+            }
+            val json = requestJson("PUT", "$normalized/api/settings", body)
+            UserSettings(
+                annualGoal = json.optInt("annualGoal", 52),
+                tmdbApiKey = json.optString("tmdbApiKey", ""),
+                hasServerTmdbKey = json.optBoolean("hasServerTmdbKey", false),
+            )
+        }
+
+    suspend fun searchMovies(baseUrl: String, query: String): List<SearchMovieResult> =
+        withContext(Dispatchers.IO) {
+            val normalized = normalizeBaseUrl(baseUrl)
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val json = requestJson("GET", "$normalized/api/movies/search?q=$encoded")
+            val arr = json.optJSONArray("results") ?: JSONArray()
+            val results = mutableListOf<SearchMovieResult>()
+            for (i in 0 until arr.length()) {
+                results.add(parseSearchResult(arr.getJSONObject(i)))
+            }
+            results
+        }
+
+    suspend fun fetchTmdbDetails(baseUrl: String, tmdbId: Int): SearchMovieResult? =
+        withContext(Dispatchers.IO) {
+            if (tmdbId <= 0) return@withContext null
+            val normalized = normalizeBaseUrl(baseUrl)
+            runCatching {
+                val json = requestJson("GET", "$normalized/api/movies/tmdb/$tmdbId")
+                parseSearchResult(json)
+            }.getOrNull()
+        }
+
+    private fun draftToJson(draft: MovieLogDraft): JSONObject {
         val watchedDate = Formatters.normalizeDate(draft.watchedDate)
-        val watchedYear = Formatters.extractYear(watchedDate)
-        val releaseYear = if (draft.releaseYear in 1888..2100) draft.releaseYear else 0
-        val genres = draft.genres.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(10)
-        val tags = draft.tags.map { it.trim().lowercase().take(40) }.filter { it.isNotEmpty() }.distinct().take(15)
+        return JSONObject().apply {
+            put("title", draft.title.trim().take(200))
+            put("releaseYear", draft.releaseYear)
+            put("watchedDate", watchedDate)
+            put("watchedYear", Formatters.extractYear(watchedDate))
+            put("rating", Formatters.snapHalfStar(draft.rating))
+            put("review", draft.review.trim().take(5000))
+            put("director", draft.director.trim().take(150))
+            put("posterUrl", draft.posterUrl.trim().take(1000))
+            put("backdropUrl", draft.backdropUrl.trim().take(1000))
+            put("runtimeMinutes", draft.runtimeMinutes.coerceIn(0, 1500))
+            put("genres", JSONArray(draft.genres))
+            put("tags", JSONArray(draft.tags))
+            put("tmdbId", draft.tmdbId.coerceAtLeast(0))
+            put("rewatch", draft.rewatch)
+            put("liked", draft.liked)
+        }
+    }
 
-        return hashMapOf(
-            "ownerId" to ownerId,
-            "title" to draft.title.trim().take(200),
-            "releaseYear" to releaseYear,
-            "watchedDate" to watchedDate,
-            "watchedYear" to watchedYear,
-            "rating" to Formatters.snapHalfStar(draft.rating),
-            "review" to draft.review.trim().take(5000),
-            "director" to draft.director.trim().take(150),
-            "posterUrl" to Formatters.sanitizeHttpsUrl(draft.posterUrl),
-            "backdropUrl" to Formatters.sanitizeHttpsUrl(draft.backdropUrl),
-            "runtimeMinutes" to draft.runtimeMinutes.coerceIn(0, 1500),
-            "genres" to genres,
-            "tags" to tags,
-            "tmdbId" to draft.tmdbId.coerceIn(0, 99999999),
-            "rewatch" to draft.rewatch,
-            "liked" to draft.liked,
-            "createdAt" to createdAt,
-            "updatedAt" to updatedAt,
-        )
+    private fun parseMovieLog(obj: JSONObject): MovieLog = MovieLog(
+        id = obj.optString("id", ""),
+        title = obj.optString("title", ""),
+        releaseYear = obj.optInt("releaseYear", 0),
+        watchedDate = obj.optString("watchedDate", ""),
+        watchedYear = obj.optInt("watchedYear", 0),
+        rating = obj.optDouble("rating", 0.0),
+        review = obj.optString("review", ""),
+        director = obj.optString("director", ""),
+        posterUrl = obj.optString("posterUrl", ""),
+        backdropUrl = obj.optString("backdropUrl", ""),
+        runtimeMinutes = obj.optInt("runtimeMinutes", 0),
+        genres = parseStringList(obj.optJSONArray("genres")),
+        tags = parseStringList(obj.optJSONArray("tags")),
+        tmdbId = obj.optInt("tmdbId", 0),
+        rewatch = obj.optBoolean("rewatch", false),
+        liked = obj.optBoolean("liked", false),
+        createdAt = obj.optString("createdAt", ""),
+        updatedAt = obj.optString("updatedAt", ""),
+    )
+
+    private fun parseSearchResult(obj: JSONObject): SearchMovieResult = SearchMovieResult(
+        source = obj.optString("source", "catalog"),
+        tmdbId = obj.optInt("tmdbId", 0),
+        title = obj.optString("title", ""),
+        releaseYear = obj.optInt("releaseYear", 0),
+        director = obj.optString("director", ""),
+        posterUrl = obj.optString("posterUrl", ""),
+        backdropUrl = obj.optString("backdropUrl", ""),
+        runtimeMinutes = obj.optInt("runtimeMinutes", 0),
+        genres = parseStringList(obj.optJSONArray("genres")),
+    )
+
+    private fun parseStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i, "")
+            if (s.isNotBlank()) list.add(s)
+        }
+        return list
+    }
+
+    private fun requestJson(method: String, urlStr: String, body: JSONObject? = null): JSONObject {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 8000
+            readTimeout = 10000
+            setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+        }
+        try {
+            if (body != null) {
+                conn.outputStream.use { os ->
+                    os.write(body.toString().toByteArray(Charsets.UTF_8))
+                }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            val parsed = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+            if (code !in 200..299) {
+                val msg = parsed.optString("error").ifBlank { "Server returned HTTP $code" }
+                throw IllegalStateException(msg)
+            }
+            return parsed
+        } finally {
+            conn.disconnect()
+        }
     }
 }

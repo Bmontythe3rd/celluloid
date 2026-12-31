@@ -1,46 +1,63 @@
 # Celluloid
 
-A quiet, distraction-free personal movie watch and review log sorted by year — built for both **Web** and **Android**, sharing a single cloud-synced personal archive.
+A quiet, distraction-free personal movie watch and review log sorted by year — self-hosted with a local SQLite database and built for private access over **Tailscale** from both **Web** and **Android**.
 
 ## Features
 
-- **Year-First Archive**: Switch between years (`All Years`, `2026`, `2025`, ...) with exact movie counts per year, annual watch goal progress, average rating, total watch time, favorites, rewatches, and an interactive 12-month cadence bar.
-- **Poster Grid & Chronological Journal**: Toggle between a crisp 2:3 film poster wall and a monthly diary ledger with reviews, directors, tags, and half-star ratings (`0.5`–`5.0`).
-- **Automatic Movie Metadata (TMDB + Zero-Setup Search)**: Auto-fills posters, release year, director, runtime, and genres out of the box, and supports plugging in your personal TMDB API key or Read Access Token in Settings (synced privately across Web and Android).
-- **Letterboxd Import & Portable Export**: Import your existing Letterboxd `diary.csv` or `watched.csv` directly into Celluloid, or export your archive anytime to CSV or JSON.
-- **Web + Native Android**: Shared Google Sign-In and cloud database (`celluloid-db`) with owner-only security rules.
+- **Year-First Archive**: Switch between years (`All Years`, `2026`, `2025`, ...) with exact movie counts per year, annual watch goal progress, average rating, total watch time, favorites, rewatches, and an interactive 12-month cadence sparkbar.
+- **Poster Grid & Chronological Journal**: Toggle between a 2:3 film poster wall and a month-grouped review diary with half-star ratings (`0.5`–`5.0`), directors, tags, favorites, and rewatch indicators.
+- **Automatic Movie Metadata (TMDB + Keyless Fallback)**: Movie search auto-fills posters, release year, director, and runtime out of the box. Set `TMDB_API_KEY` on the server or paste a free TMDB API key / Read Access Token in **Settings** to use full TMDB credits and posters across both Web and Android.
+- **Letterboxd CSV Import & Portable Export**: Import your existing Letterboxd `diary.csv` or `watched.csv` in a single transaction, or export your entire archive to CSV or JSON anytime.
+- **Private & Self-Hosted**: Zero accounts, zero cloud dependencies — all logs live in a single SQLite file (`data/celluloid.db`) on your machine.
 
 ## Repository Structure
 
 ```text
 .
-├── src/                        # React + TypeScript web app
-├── server.js                   # Express server (SPA + TMDB / catalog search proxy)
-├── firestore.rules             # Owner-scoped Firestore security rules
-├── firebase-blueprint.json     # Shared data model blueprint
-├── firebase-applet-config.json # Web SDK config + named database ID
-└── android/                    # Native Android app (Kotlin + Jetpack Compose)
+├── db.js               # Local SQLite persistence layer (Node.js 22 built-in node:sqlite)
+├── server.js           # Express server (REST API, TMDB/catalog search proxy, SPA)
+├── src/                # React + TypeScript sleek minimal dark web UI
+├── Dockerfile          # Multi-stage Node 22 container image
+├── docker-compose.yml  # One-command self-hosting with persistent ./data volume
+└── android/            # Native Android app (Kotlin + Jetpack Compose)
 ```
 
-## Local Development
+## Self-Hosting Over Tailscale
 
-### Web App
+### Option 1: Docker Compose (Recommended)
 
 ```bash
-bun install
-bun run build
-npm start
+docker compose up -d --build
 ```
 
-Open `http://localhost:8080`.
+Your SQLite database is persisted in `./data/celluloid.db`.
 
-### Android App
-
-Open the `android/` directory in Android Studio, or build from the command line:
+- **Bind strictly to Tailscale**: In `docker-compose.yml`, change `"8080:8080"` to `"<your-tailscale-ip>:8080:8080"` so Celluloid is only reachable on your tailnet.
+- **Private Tailnet HTTPS (optional)**: Expose it cleanly via Tailscale Serve:
 
 ```bash
-cd android
-./gradlew assembleDebug
+tailscale serve --bg 8080
 ```
 
-> **Note for Android Google Sign-In**: Register your local debug/release SHA-1 fingerprint on the Android app (`com.celluloid.app`) in Firebase Console when testing Google Sign-In on a physical device or emulator.
+Then open `https://<your-machine>.<your-tailnet>.ts.net` from any device on your tailnet.
+
+### Option 2: Direct Node.js (v22.5+)
+
+```bash
+npm install
+npm run build
+HOST=0.0.0.0 PORT=8080 npm start
+```
+
+Optional environment variables:
+- `HOST` — interface to bind (default `0.0.0.0`; set to your Tailscale `100.x.y.z` IP to restrict binding)
+- `PORT` — HTTP port (default `8080`)
+- `DATA_DIR` / `CELLULOID_DB_PATH` — directory or exact path for `celluloid.db` (default `./data/celluloid.db`)
+- `TMDB_API_KEY` — optional TMDB API key or v4 Read Access Token (can also be configured in the Settings UI)
+
+## Native Android App
+
+1. Open the `android/` directory in Android Studio (or run `cd android && ./gradlew assembleDebug`).
+2. Install on your Android phone connected to Tailscale.
+3. Enter your Celluloid Tailscale server URL (e.g. `http://100.x.y.z:8080` or `https://<machine>.<tailnet>.ts.net`) and tap **Connect**.
+4. Both your Android app and web browser now read and write the exact same SQLite watch log in real time.

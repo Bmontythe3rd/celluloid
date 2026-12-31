@@ -6,19 +6,12 @@ import { StarDisplay } from './StarRating';
 
 interface FilmDetailModalProps {
   log: MovieLog;
-  isPreview: boolean;
   onClose: () => void;
   onEdit: (log: MovieLog) => void;
   onDelete: (log: MovieLog) => Promise<void>;
 }
 
-export function FilmDetailModal({
-  log,
-  isPreview,
-  onClose,
-  onEdit,
-  onDelete,
-}: FilmDetailModalProps) {
+export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailModalProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
@@ -67,7 +60,13 @@ export function FilmDetailModal({
                 onError={() => setImgFailed(true)}
               />
             ) : (
-              <span style={{ fontFamily: 'var(--font-serif)', fontSize: 20, color: 'var(--text-secondary)' }}>
+              <span
+                style={{
+                  fontFamily: 'var(--font-serif)',
+                  fontSize: 20,
+                  color: 'var(--text-secondary)',
+                }}
+              >
                 {log.title}
               </span>
             )}
@@ -102,13 +101,27 @@ export function FilmDetailModal({
                 )}
               </span>
               {log.liked && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--crimson)' }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    color: 'var(--crimson)',
+                  }}
+                >
                   <Heart size={13} fill="currentColor" />
                   Favorite
                 </span>
               )}
               {log.rewatch && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--accent)' }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    color: 'var(--accent)',
+                  }}
+                >
                   <RotateCcw size={13} />
                   Rewatch
                 </span>
@@ -142,52 +155,50 @@ export function FilmDetailModal({
           )}
         </div>
 
-        {!isPreview && (
-          <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-            <div>
-              {confirmDelete ? (
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    disabled={deleting}
-                    onClick={handleDelete}
-                  >
-                    {deleting ? 'Deleting...' : 'Confirm Delete'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setConfirmDelete(false)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <div>
+            {confirmDelete ? (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={deleting}
+                  onClick={handleDelete}
+                >
+                  {deleting ? 'Deleting...' : 'Confirm Delete'}
+                </button>
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => setConfirmDelete(true)}
+                  onClick={() => setConfirmDelete(false)}
                 >
-                  <Trash2 size={14} />
-                  Delete
+                  Cancel
                 </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                onClose();
-                onEdit(log);
-              }}
-            >
-              <Pencil size={14} />
-              Edit Entry
-            </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 size={14} />
+                Delete
+              </button>
+            )}
           </div>
-        )}
+
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              onClose();
+              onEdit(log);
+            }}
+          >
+            <Pencil size={14} />
+            Edit Entry
+          </button>
+        </div>
       </div>
     </div>
   );

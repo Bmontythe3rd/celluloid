@@ -1,27 +1,25 @@
 import { useState } from 'react';
 import { Download, Upload, X } from 'lucide-react';
-import type { MovieLog, MovieLogDraft, UserPreference } from '../types';
+import type { MovieLog, MovieLogDraft, UserSettings } from '../types';
 import { exportLogsToCsv, parseLetterboxdCsv, triggerFileDownload } from '../utils/format';
 
 interface SettingsModalProps {
-  preferences: UserPreference;
+  settings: UserSettings;
   logs: MovieLog[];
-  isSignedIn: boolean;
   onClose: () => void;
-  onSavePreferences: (next: { annualGoal: number; tmdbApiKey: string }) => Promise<void>;
+  onSaveSettings: (next: { annualGoal: number; tmdbApiKey: string }) => Promise<void>;
   onImportDrafts: (drafts: MovieLogDraft[]) => Promise<number>;
 }
 
 export function SettingsModal({
-  preferences,
+  settings,
   logs,
-  isSignedIn,
   onClose,
-  onSavePreferences,
+  onSaveSettings,
   onImportDrafts,
 }: SettingsModalProps) {
-  const [annualGoal, setAnnualGoal] = useState(preferences.annualGoal);
-  const [tmdbApiKey, setTmdbApiKey] = useState(preferences.tmdbApiKey);
+  const [annualGoal, setAnnualGoal] = useState(settings.annualGoal);
+  const [tmdbApiKey, setTmdbApiKey] = useState(settings.tmdbApiKey);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -33,8 +31,8 @@ export function SettingsModal({
     setStatusMsg('');
     setErrorMsg('');
     try {
-      await onSavePreferences({ annualGoal, tmdbApiKey });
-      setStatusMsg('Settings saved across your devices.');
+      await onSaveSettings({ annualGoal, tmdbApiKey });
+      setStatusMsg('Settings saved to your local database.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not save settings.');
     } finally {
@@ -120,20 +118,20 @@ export function SettingsModal({
                 maxLength={300}
                 value={tmdbApiKey}
                 onChange={(e) => setTmdbApiKey(e.target.value)}
-                placeholder="Paste your free TMDB key or token"
+                placeholder={
+                  settings.hasServerTmdbKey
+                    ? 'Configured via server TMDB_API_KEY env var'
+                    : 'Paste your free TMDB key or token'
+                }
               />
               <span className="field-help">
-                Saved privately to your account so both Web and Android auto-fill posters, directors, and runtimes directly from TMDB. Leave blank to use built-in film search.
+                Stored in your server database so both Web and Android auto-fill posters, directors, and runtimes from TMDB. Leave blank to use built-in film search (or set TMDB_API_KEY on the server).
               </span>
             </div>
 
             <div>
               <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving
-                  ? 'Saving...'
-                  : isSignedIn
-                  ? 'Save Settings'
-                  : 'Sign in with Google & Save'}
+                {saving ? 'Saving...' : 'Save Settings'}
               </button>
             </div>
           </form>
@@ -141,7 +139,7 @@ export function SettingsModal({
           <div className="settings-section">
             <h3 className="settings-heading">Import from Letterboxd</h3>
             <p className="field-help" style={{ margin: 0 }}>
-              Upload a Letterboxd <code>diary.csv</code> or <code>watched.csv</code> export to bring your existing watch history and ratings into Celluloid, sorted automatically by watched year.
+              Upload a Letterboxd <code>diary.csv</code> or <code>watched.csv</code> export to bring your watch history and ratings straight into Celluloid, sorted by watched year.
             </p>
             <div>
               <label className="btn" style={{ display: 'inline-flex' }}>
@@ -161,7 +159,7 @@ export function SettingsModal({
           <div className="settings-section">
             <h3 className="settings-heading">Export Your Archive</h3>
             <p className="field-help" style={{ margin: 0 }}>
-              Download a full copy of your {logs.length} logged film{logs.length === 1 ? '' : 's'} anytime.
+              Download a full backup of your {logs.length} logged film{logs.length === 1 ? '' : 's'} anytime.
             </p>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button

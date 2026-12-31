@@ -1,29 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Clapperboard,
-  Film,
   Grid,
   Heart,
   List,
-  LogIn,
-  LogOut,
   Plus,
   RotateCcw,
   Search,
   Settings,
 } from 'lucide-react';
-import { auth, getStandaloneUrl, signInWithGoogle, signOutUser } from './firebase';
-import { PREVIEW_LOGS } from './data/previewLogs';
 import {
   createMovieLog,
   deleteMovieLog,
-  saveUserPreferences,
-  subscribeMovieLogs,
-  subscribeUserPreferences,
+  fetchMovieLogs,
+  fetchSettings,
+  importMovieLogsBatch,
+  saveSettings,
   updateMovieLog,
 } from './services/movieService';
-import type { MovieLog, MovieLogDraft, SortMode, UserPreference, ViewMode } from './types';
+import type { MovieLog, MovieLogDraft, SortMode, UserSettings, ViewMode } from './types';
 import {
   extractWatchedMonth,
   formatRatingNumber,
@@ -40,28 +35,13 @@ import { SettingsModal } from './components/SettingsModal';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
-const POPUP_FALLBACK_CODES = new Set([
-  'auth/popup-blocked',
-  'auth/popup-closed-by-user',
-  'auth/cancelled-popup-request',
-  'auth/unauthorized-domain',
-]);
-
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState('');
-  const [showBrowserFallback, setShowBrowserFallback] = useState(
-    () => typeof window !== 'undefined' && window.self !== window.top
-  );
-
   const [logs, setLogs] = useState<MovieLog[]>([]);
-  const [logsLoading, setLogsLoading] = useState(false);
-  const [preferences, setPreferences] = useState<UserPreference>({
-    ownerId: '',
+  const [loading, setLoading] = useState(true);
+  const [settings, setSettings] = useState<UserSettings>({
     annualGoal: 52,
     tmdbApiKey: '',
-    updatedAt: '',
+    hasServerTmdbKey: false,
   });
   const [dataError, setDataError] = useState('');
 
@@ -78,61 +58,25 @@ export default function App() {
   const [activeLog, setActiveLog] = useState<MovieLog | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  useEffect(() => {
-    const standaloneUrl = new URL(window.location.href);
-    if (standaloneUrl.hostname === '127.0.0.1') {
-      standaloneUrl.hostname = 'localhost';
-      window.location.replace(standaloneUrl.toString());
+  const refreshArchive = useCallback(async () => {
+    try {
+      setDataError('');
+      const [fetchedLogs, fetchedSettings] = await Promise.all([
+        fetchMovieLogs(),
+        fetchSettings(),
+      ]);
+      setLogs(fetchedLogs);
+      setSettings(fetchedSettings);
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Could not load your movie archive.');
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    let unsubLogs: (() => void) | null = null;
-    let unsubPrefs: (() => void) | null = null;
-
-    const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
-      unsubLogs?.();
-      unsubPrefs?.();
-      unsubLogs = null;
-      unsubPrefs = null;
-
-      setUser(nextUser);
-      setAuthReady(true);
-      setDataError('');
-
-      if (!nextUser) {
-        setLogs([]);
-        setLogsLoading(false);
-        setPreferences({ ownerId: '', annualGoal: 52, tmdbApiKey: '', updatedAt: '' });
-        return;
-      }
-
-      setLogsLoading(true);
-      unsubLogs = subscribeMovieLogs(
-        nextUser.uid,
-        (items) => {
-          setLogs(items);
-          setLogsLoading(false);
-        },
-        (err) => {
-          setDataError(err.message);
-          setLogsLoading(false);
-        }
-      );
-
-      unsubPrefs = subscribeUserPreferences(
-        nextUser.uid,
-        (prefs) => setPreferences(prefs),
-        (err) => setDataError(err.message)
-      );
-    });
-
-    return () => {
-      unsubLogs?.();
-      unsubPrefs?.();
-      unsubAuth();
-    };
-  }, []);
+    refreshArchive();
+  }, [refreshArchive]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -157,14 +101,10 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeLog, logModalOpen, settingsOpen]);
 
-  const isPreview = authReady && !user;
-  const activeDataset = isPreview ? PREVIEW_LOGS : logs;
-
-  // Compute sorted list of years and exact movie counts per year
   const yearSummaryList = useMemo(() => {
     const counts = new Map<number, number>();
     counts.set(CURRENT_YEAR, 0);
-    for (const item of activeDataset) {
+    for (const item of logs) {
       if (item.watchedYear >= 1900) {
         counts.set(item.watchedYear, (counts.get(item.watchedYear) ?? 0) + 1);
       }
@@ -172,13 +112,12 @@ export default function App() {
     return Array.from(counts.entries())
       .sort((a, b) => b[0] - a[0])
       .map(([year, count]) => ({ year, count }));
-  }, [activeDataset]);
+  }, [logs]);
 
-  // If the selected year has no logs and another year does, still let user inspect empty current year cleanly
   const yearScopedLogs = useMemo(() => {
-    if (selectedYear === 'all') return activeDataset;
-    return activeDataset.filter((item) => item.watchedYear === selectedYear);
-  }, [activeDataset, selectedYear]);
+    if (selectedYear === 'all') return logs;
+    return logs.filter((item) => item.watchedYear === selectedYear);
+  }, [logs, selectedYear]);
 
   const monthlyCounts = useMemo(() => {
     const buckets = Array(12).fill(0) as number[];
@@ -262,70 +201,40 @@ export default function App() {
     return Array.from(groups.entries()).map(([key, val]) => ({ key, ...val }));
   }, [selectedYear, visibleLogs]);
 
-  async function ensureSignedIn(): Promise<User> {
-    if (auth.currentUser) return auth.currentUser;
-    setAuthError('');
-    try {
-      const signedIn = await signInWithGoogle();
-      if (!signedIn) {
-        throw new Error('Redirecting to localhost for sign-in...');
-      }
-      return signedIn;
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (POPUP_FALLBACK_CODES.has(code)) {
-        setShowBrowserFallback(true);
-      }
-      const message = err instanceof Error ? err.message : 'Sign-in did not complete.';
-      setAuthError(message);
-      throw err;
-    }
-  }
-
-  async function handleSignInClick() {
-    try {
-      await ensureSignedIn();
-    } catch {
-      // Error surfaced via authError state
-    }
-  }
-
   async function handleSaveMovie(draft: MovieLogDraft) {
-    const currentUser = await ensureSignedIn();
     if (editingLog) {
-      await updateMovieLog(editingLog.id, currentUser.uid, editingLog.createdAt, draft);
+      const updated = await updateMovieLog(editingLog.id, draft);
+      setLogs((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
     } else {
-      await createMovieLog(currentUser.uid, draft);
-      setSelectedYear(draft.watchedYear);
+      const created = await createMovieLog(draft);
+      setLogs((prev) => [created, ...prev]);
+      setSelectedYear(created.watchedYear);
       setSelectedMonth(null);
     }
     setEditingLog(null);
   }
 
   async function handleDeleteMovie(log: MovieLog) {
-    if (!auth.currentUser) return;
     await deleteMovieLog(log.id);
+    setLogs((prev) => prev.filter((l) => l.id !== log.id));
   }
 
-  async function handleSavePrefs(next: { annualGoal: number; tmdbApiKey: string }) {
-    const currentUser = await ensureSignedIn();
-    await saveUserPreferences(currentUser.uid, next);
+  async function handleSaveSettings(next: { annualGoal: number; tmdbApiKey: string }) {
+    const updated = await saveSettings(next);
+    setSettings(updated);
   }
 
   async function handleImportDrafts(drafts: MovieLogDraft[]): Promise<number> {
-    const currentUser = await ensureSignedIn();
-    let count = 0;
-    for (const draft of drafts) {
-      await createMovieLog(currentUser.uid, draft);
-      count++;
-    }
-    return count;
+    const imported = await importMovieLogsBatch(drafts);
+    await refreshArchive();
+    return imported;
   }
 
-  const showGoalBar = selectedYear !== 'all' && preferences.annualGoal > 0;
+  const showGoalBar = selectedYear !== 'all' && settings.annualGoal > 0;
   const goalPct = showGoalBar
-    ? Math.min(100, Math.round((stats.total / preferences.annualGoal) * 100))
+    ? Math.min(100, Math.round((stats.total / settings.annualGoal) * 100))
     : 0;
+  const hasTmdbConfigured = Boolean(settings.tmdbApiKey.trim() || settings.hasServerTmdbKey);
 
   return (
     <div className="app-shell">
@@ -362,82 +271,17 @@ export default function App() {
           >
             <Settings size={15} />
           </button>
-
-          {user ? (
-            <>
-              <div className="user-chip" title={user.email ?? undefined}>
-                {user.photoURL ? (
-                  <img src={user.photoURL} alt="" className="user-avatar" />
-                ) : (
-                  <Film size={14} />
-                )}
-                <span>{user.displayName?.split(' ')[0] || 'Account'}</span>
-              </div>
-              <button
-                id="btn-sign-out"
-                type="button"
-                className="btn btn-ghost btn-icon"
-                title="Sign out"
-                aria-label="Sign out"
-                onClick={() => signOutUser()}
-              >
-                <LogOut size={15} />
-              </button>
-            </>
-          ) : (
-            <button
-              id="btn-sign-in"
-              type="button"
-              className="btn"
-              onClick={handleSignInClick}
-            >
-              <LogIn size={14} />
-              Sign in with Google
-            </button>
-          )}
         </div>
       </header>
 
-      {isPreview && (
-        <div className="notice-banner" role="status">
-          <div className="notice-copy">
-            <span>
-              <strong>Preview Archive</strong> — Explore how your yearly log looks, then sign in with Google or click <strong>Log Film</strong> to start your personal catalog.
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {showBrowserFallback && (
-              <a
-                href={getStandaloneUrl()}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="standalone-link"
-              >
-                Open in Browser to Sign In
-              </a>
-            )}
-            <button type="button" className="btn btn-primary" onClick={handleSignInClick}>
-              Sign in with Google
-            </button>
-          </div>
-        </div>
-      )}
-
-      {(authError || dataError) && (
+      {dataError && (
         <div className="notice-banner notice-banner--error" role="alert">
           <div className="notice-copy" style={{ color: '#f49b93' }}>
-            <span>{authError || dataError}</span>
+            <span>{dataError}</span>
           </div>
-          {showBrowserFallback && (
-            <a
-              href={getStandaloneUrl()}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="standalone-link"
-            >
-              Open in Browser to Sign In
-            </a>
-          )}
+          <button type="button" className="btn" onClick={refreshArchive}>
+            Retry
+          </button>
         </div>
       )}
 
@@ -452,7 +296,7 @@ export default function App() {
           }}
         >
           <span className="year-tab-label">All Years</span>
-          <span className="year-tab-count mono">{activeDataset.length}</span>
+          <span className="year-tab-count mono">{logs.length}</span>
         </button>
 
         {yearSummaryList.map(({ year, count }) => (
@@ -488,7 +332,7 @@ export default function App() {
               <div className="year-goal-label">
                 <span>Annual goal</span>
                 <span className="mono">
-                  {stats.total} / {preferences.annualGoal} ({goalPct}%)
+                  {stats.total} / {settings.annualGoal} ({goalPct}%)
                 </span>
               </div>
               <div className="year-goal-bar">
@@ -535,7 +379,8 @@ export default function App() {
           </div>
           <div className="cadence-bars" role="group" aria-label="Movies watched by month">
             {monthlyCounts.map((count, idx) => {
-              const pct = count === 0 ? 4 : Math.max(14, Math.round((count / maxMonthlyCount) * 100));
+              const pct =
+                count === 0 ? 4 : Math.max(14, Math.round((count / maxMonthlyCount) * 100));
               const isSelected = selectedMonth === idx;
               return (
                 <button
@@ -629,7 +474,7 @@ export default function App() {
 
       {/* Main Content */}
       <main>
-        {logsLoading ? (
+        {loading ? (
           <div className="empty-state">
             <p className="empty-copy">Loading your watch archive...</p>
           </div>
@@ -643,7 +488,7 @@ export default function App() {
             <p className="empty-copy">
               {searchTerm || onlyFavorites || onlyRewatches || selectedMonth !== null
                 ? 'No entries match your active filters. Try clearing a filter or switching years.'
-                : 'Log your first film to start building your personal cinema diary, or import a Letterboxd CSV in Settings.'}
+                : 'Log your first film to start tracking your year, or import a Letterboxd CSV in Settings.'}
             </p>
             <button
               type="button"
@@ -733,8 +578,7 @@ export default function App() {
       {logModalOpen && (
         <LogMovieModal
           existingLog={editingLog}
-          tmdbApiKey={preferences.tmdbApiKey}
-          isSignedIn={Boolean(user)}
+          hasTmdbConfigured={hasTmdbConfigured}
           onClose={() => {
             setLogModalOpen(false);
             setEditingLog(null);
@@ -746,7 +590,6 @@ export default function App() {
       {activeLog && (
         <FilmDetailModal
           log={activeLog}
-          isPreview={isPreview}
           onClose={() => setActiveLog(null)}
           onEdit={(logToEdit) => {
             setEditingLog(logToEdit);
@@ -758,11 +601,10 @@ export default function App() {
 
       {settingsOpen && (
         <SettingsModal
-          preferences={preferences}
-          logs={activeDataset}
-          isSignedIn={Boolean(user)}
+          settings={settings}
+          logs={logs}
           onClose={() => setSettingsOpen(false)}
-          onSavePreferences={handleSavePrefs}
+          onSaveSettings={handleSaveSettings}
           onImportDrafts={handleImportDrafts}
         />
       )}

@@ -7,8 +7,7 @@ import { StarRatingInput } from './StarRating';
 
 interface LogMovieModalProps {
   existingLog?: MovieLog | null;
-  tmdbApiKey: string;
-  isSignedIn: boolean;
+  hasTmdbConfigured: boolean;
   onClose: () => void;
   onSave: (draft: MovieLogDraft) => Promise<void>;
 }
@@ -36,8 +35,7 @@ const EMPTY_DRAFT = (): MovieLogDraft => {
 
 export function LogMovieModal({
   existingLog,
-  tmdbApiKey,
-  isSignedIn,
+  hasTmdbConfigured,
   onClose,
   onSave,
 }: LogMovieModalProps) {
@@ -98,7 +96,7 @@ export function LogMovieModal({
       setSearching(true);
       setSearchWarning('');
       try {
-        const res = await searchMoviesCatalog(trimmed, tmdbApiKey, controller.signal);
+        const res = await searchMoviesCatalog(trimmed, controller.signal);
         setSearchResults(res.results);
         if (res.warning) setSearchWarning(res.warning);
       } catch (err) {
@@ -114,14 +112,14 @@ export function LogMovieModal({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [queryText, step, tmdbApiKey]);
+  }, [queryText, step]);
 
   async function handleSelectSearchResult(item: SearchMovieResult) {
     let enriched = item;
-    if (item.source === 'tmdb' && item.tmdbId > 0 && tmdbApiKey.trim()) {
+    if (item.source === 'tmdb' && item.tmdbId > 0) {
       setLoadingDetail(true);
       try {
-        const detail = await fetchTmdbDetails(item.tmdbId, tmdbApiKey);
+        const detail = await fetchTmdbDetails(item.tmdbId);
         if (detail) enriched = detail;
       } finally {
         setLoadingDetail(false);
@@ -204,7 +202,7 @@ export function LogMovieModal({
           <div className="modal-body">
             <div className="field">
               <label htmlFor="movie-catalog-search" className="field-label">
-                Search for a movie {tmdbApiKey.trim() ? '(TMDB connected)' : ''}
+                Search for a movie {hasTmdbConfigured ? '(TMDB connected)' : ''}
               </label>
               <div className="search-box" style={{ maxWidth: '100%' }}>
                 <Search size={15} />
@@ -218,7 +216,7 @@ export function LogMovieModal({
                 />
               </div>
               <span className="field-help">
-                {tmdbApiKey.trim()
+                {hasTmdbConfigured
                   ? 'Auto-fills posters, release year, director, and runtime from TMDB.'
                   : 'Auto-fills posters, release year, director, and runtime. Add a free TMDB key in Settings anytime for expanded credits.'}
               </span>
@@ -243,11 +241,7 @@ export function LogMovieModal({
                     onClick={() => handleSelectSearchResult(item)}
                   >
                     <div className="search-result-poster">
-                      {item.posterUrl ? (
-                        <img src={item.posterUrl} alt="" />
-                      ) : (
-                        <Film size={16} />
-                      )}
+                      {item.posterUrl ? <img src={item.posterUrl} alt="" /> : <Film size={16} />}
                     </div>
                     <div className="search-result-info">
                       <div className="search-result-title">{item.title}</div>
@@ -294,9 +288,7 @@ export function LogMovieModal({
                     {draft.posterUrl ? <img src={draft.posterUrl} alt="" /> : <Film size={16} />}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="search-result-title">
-                      {draft.title || 'Manual Entry'}
-                    </div>
+                    <div className="search-result-title">{draft.title || 'Manual Entry'}</div>
                     <div className="search-result-sub">
                       {draft.releaseYear > 0 ? draft.releaseYear : 'Year optional'}
                       {draft.director ? ` · ${draft.director}` : ''}
@@ -460,7 +452,7 @@ export function LogMovieModal({
                 </div>
                 <div className="field">
                   <label htmlFor="log-poster" className="field-label">
-                    Poster URL (HTTPS)
+                    Poster URL
                   </label>
                   <input
                     id="log-poster"
@@ -482,13 +474,7 @@ export function LogMovieModal({
                 Cancel
               </button>
               <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving
-                  ? 'Saving...'
-                  : isEditing
-                  ? 'Save Changes'
-                  : isSignedIn
-                  ? 'Save to Log'
-                  : 'Sign in with Google & Save'}
+                {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save to Log'}
               </button>
             </div>
           </form>
