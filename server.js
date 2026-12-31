@@ -1,0 +1,209 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+
+app.disable('x-powered-by');
+app.use(express.json({ limit: '1mb' }));
+
+const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+
+function getTmdbAuth(key) {
+  const trimmed = typeof key === 'string' ? key.trim() : '';
+  if (!trimmed) return null;
+  // v4 Read Access Tokens are JWTs (contain two dots and start with eyJ or are > 60 chars)
+  const isBearer = trimmed.includes('.') || trimmed.length > 60;
+  return { token: trimmed, isBearer };
+}
+
+async function tmdbFetch(endpoint, auth, params = {}) {
+  const url = new URL(`${TMDB_BASE}${endpoint}`);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') {
+      url.searchParams.set(k, String(v));
+    }
+  }
+  const headers = { Accept: 'application/json' };
+  if (auth.isBearer) {
+    headers.Authorization = `Bearer ${auth.token}`;
+  } else {
+    url.searchParams.set('api_key', auth.token);
+  }
+  const resp = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => '');
+    throw new Error(`TMDB ${resp.status}: ${text.slice(0, 140)}`);
+  }
+  return resp.json();
+}
+
+async function searchItunesMovies(query) {
+  const url = new URL('https://itunes.apple.com/search');
+  url.searchParams.set('term', query);
+  url.searchParams.set('media', 'movie');
+  url.searchParams.set('entity', 'movie');
+  url.searchParams.set('limit', '12');
+
+  const resp = await fetch(url, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!resp.ok) {
+    throw new Error(`Catalog search returned ${resp.status}`);
+  }
+  const data = await resp.json();
+  const items = Array.isArray(data.results) ? data.results : [];
+
+  return items.map((item) => {
+    const releaseYear = item.releaseDate
+      ? Number.parseInt(String(item.releaseDate).slice(0, 4), 10) || 0
+      : 0;
+    const rawArt = typeof item.artworkUrl100 === 'string' ? item.artworkUrl100 : '';
+    const posterUrl = rawArt
+      ? rawArt.replace(/100x100bb\.(jpg|png|webp)$/i, '600x900bb.jpg')
+      : '';
+    const runtimeMinutes = item.trackTimeMillis
+      ? Math.round(Number(item.trackTimeMillis) / 60000)
+      : 0;
+
+    return {
+      source: 'catalog',
+      tmdbId: 0,
+      externalId: String(item.trackId ?? ''),
+      title: String(item.trackName ?? '').trim(),
+      releaseYear,
+      director: String(item.artistName ?? '').trim(),
+      posterUrl,
+      backdropUrl: '',
+      runtimeMinutes: Number.isFinite(runtimeMinutes) ? runtimeMinutes : 0,
+      genres: item.primaryGenreName ? [String(item.primaryGenreName)] : [],
+      overview: String(item.longDescription ?? item.shortDescription ?? '').trim(),
+    };
+  });
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok' });
+});
+
+app.get('/api/movies/search', async (req, res) => {
+  const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (query.length < 1 || query.length > 120) {
+    return res.json({ source: 'none', results: [] });
+  }
+
+  const tmdbAuth = getTmdbAuth(req.get('x-tmdb-key') || '');
+
+  if (tmdbAuth) {
+    try {
+      const data = await tmdbFetch('/search/movie', tmdbAuth, {
+        query,
+        include_adult: 'false',
+        language: 'en-US',
+        page: '1',
+      });
+      const results = (Array.isArray(data.results) ? data.results : [])
+        .slice(0, 12)
+        .map((m) => ({
+          source: 'tmdb',
+          tmdbId: Number(m.id) || 0,
+          externalId: String(m.id ?? ''),
+          title: String(m.title ?? m.original_title ?? '').trim(),
+          releaseYear: m.release_date
+            ? Number.parseInt(String(m.release_date).slice(0, 4), 10) || 0
+            : 0,
+          director: '',
+          posterUrl: m.poster_path ? `${TMDB_IMG_POSTER}${m.poster_path}` : '',
+          backdropUrl: m.backdrop_path ? `${TMDB_IMG_BACKDROP}${m.backdrop_path}` : '',
+          runtimeMinutes: 0,
+          genres: [],
+          overview: String(m.overview ?? '').trim(),
+        }));
+      return res.json({ source: 'tmdb', results });
+    } catch (err) {
+      // Fall back to keyless catalog search if TMDB key is invalid or unreachable
+      try {
+        const fallback = await searchItunesMovies(query);
+        return res.json({
+          source: 'catalog',
+          warning: err instanceof Error ? err.message : 'TMDB lookup failed; using built-in catalog.',
+          results: fallback,
+        });
+      } catch (fallbackErr) {
+        return res.status(502).json({
+          error: fallbackErr instanceof Error ? fallbackErr.message : 'Movie search failed',
+        });
+      }
+    }
+  }
+
+  try {
+    const results = await searchItunesMovies(query);
+    return res.json({ source: 'catalog', results });
+  } catch (err) {
+    return res.status(502).json({
+      error: err instanceof Error ? err.message : 'Movie search failed',
+    });
+  }
+});
+
+app.get('/api/movies/tmdb/:id', async (req, res) => {
+  const movieId = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(movieId) || movieId <= 0) {
+    return res.status(400).json({ error: 'Invalid TMDB movie ID' });
+  }
+  const tmdbAuth = getTmdbAuth(req.get('x-tmdb-key') || '');
+  if (!tmdbAuth) {
+    return res.status(400).json({ error: 'TMDB API key header required' });
+  }
+
+  try {
+    const data = await tmdbFetch(`/movie/${movieId}`, tmdbAuth, {
+      append_to_response: 'credits',
+      language: 'en-US',
+    });
+    const crew = Array.isArray(data.credits?.crew) ? data.credits.crew : [];
+    const directors = crew
+      .filter((person) => person.job === 'Director' && person.name)
+      .map((person) => person.name);
+
+    return res.json({
+      source: 'tmdb',
+      tmdbId: Number(data.id) || movieId,
+      title: String(data.title ?? data.original_title ?? '').trim(),
+      releaseYear: data.release_date
+        ? Number.parseInt(String(data.release_date).slice(0, 4), 10) || 0
+        : 0,
+      director: directors.slice(0, 2).join(', '),
+      posterUrl: data.poster_path ? `${TMDB_IMG_POSTER}${data.poster_path}` : '',
+      backdropUrl: data.backdrop_path ? `${TMDB_IMG_BACKDROP}${data.backdrop_path}` : '',
+      runtimeMinutes: Number.isInteger(data.runtime) ? data.runtime : 0,
+      genres: Array.isArray(data.genres)
+        ? data.genres.map((g) => String(g.name ?? '')).filter(Boolean).slice(0, 6)
+        : [],
+      overview: String(data.overview ?? '').trim(),
+    });
+  } catch (err) {
+    return res.status(502).json({
+      error: err instanceof Error ? err.message : 'Failed to fetch TMDB movie details',
+    });
+  }
+});
+
+const distDir = path.join(__dirname, 'dist');
+app.use(express.static(distDir, { maxAge: '1h', index: false }));
+
+app.get('*', (_req, res) => {
+  res.sendFile(path.join(distDir, 'index.html'));
+});
+
+const port = Number.parseInt(process.env.PORT || '8080', 10);
+const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+app.listen(port, host, () => {
+  console.log(`Celluloid listening on http://localhost:${port}`);
+});
