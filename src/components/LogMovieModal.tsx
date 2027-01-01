@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -11,7 +12,10 @@ import {
   PenLine,
   RotateCcw,
   Search,
+  Sparkles,
   Ticket,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -27,8 +31,9 @@ import {
   fetchTheaterDetails,
   fetchTmdbDetails,
   searchMoviesCatalog,
+  uploadTicketStub,
 } from '../services/movieService';
-import { extractWatchedYear, getTodayIso } from '../utils/format';
+import { extractWatchedYear, getTodayIso, processTicketStubFile } from '../utils/format';
 import { DatePickerField } from './DatePickerField';
 import { StarRatingInput } from './StarRating';
 
@@ -59,6 +64,7 @@ const EMPTY_DRAFT = (): MovieLogDraft => {
     venue: '',
     theaterName: '',
     theaterPlaceId: '',
+    ticketStubUrl: '',
     rewatch: false,
     liked: false,
   };
@@ -99,6 +105,7 @@ export function LogMovieModal({
           venue: existingLog.venue ?? '',
           theaterName: existingLog.theaterName ?? '',
           theaterPlaceId: existingLog.theaterPlaceId ?? '',
+          ticketStubUrl: existingLog.ticketStubUrl ?? '',
           rewatch: existingLog.rewatch,
           liked: existingLog.liked,
         }
@@ -111,6 +118,34 @@ export function LogMovieModal({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Ticket stub scan / photo upload state
+  const [uploadingTicket, setUploadingTicket] = useState(false);
+  const [ticketError, setTicketError] = useState('');
+  const [enhanceScan, setEnhanceScan] = useState(true);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleTicketFileSelected(file: File | null) {
+    if (!file) return;
+    setTicketError('');
+    setUploadingTicket(true);
+    try {
+      const processedDataUrl = await processTicketStubFile(file, enhanceScan);
+      const url = await uploadTicketStub(processedDataUrl);
+      setDraft((prev) => ({
+        ...prev,
+        ticketStubUrl: url,
+        venue: prev.venue || 'theater',
+      }));
+    } catch (err) {
+      setTicketError(err instanceof Error ? err.message : 'Could not upload ticket stub photo.');
+    } finally {
+      setUploadingTicket(false);
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
+      if (uploadInputRef.current) uploadInputRef.current.value = '';
+    }
+  }
 
   // Google Maps Places API (New) theater search state (session-scoped; address never persisted)
   const [theaterSuggestions, setTheaterSuggestions] = useState<TheaterSuggestion[]>([]);
@@ -730,6 +765,120 @@ export function LogMovieModal({
                   </div>
                 </div>
               )}
+
+              {/* Ticket Stub Capture / Scan */}
+              <div className="field">
+                <div className="ticket-field-header">
+                  <span className="field-label" style={{ margin: 0 }}>
+                    Ticket Stub (Scrapbook)
+                  </span>
+                  <button
+                    type="button"
+                    className={`ticket-enhance-toggle ${enhanceScan ? 'ticket-enhance-toggle--on' : ''}`}
+                    onClick={() => setEnhanceScan((v) => !v)}
+                    title="Boost contrast & clarity for printed paper ticket stubs"
+                  >
+                    <Sparkles size={11} />
+                    {enhanceScan ? 'Scan Enhance: On' : 'Original Photo'}
+                  </button>
+                </div>
+
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  style={{ display: 'none' }}
+                  onChange={(e) => handleTicketFileSelected(e.target.files?.[0] ?? null)}
+                />
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => handleTicketFileSelected(e.target.files?.[0] ?? null)}
+                />
+
+                {draft.ticketStubUrl ? (
+                  <div className="ticket-preview-box">
+                    <div className="ticket-preview-frame">
+                      <img
+                        src={draft.ticketStubUrl}
+                        alt="Attached movie ticket stub"
+                        className="ticket-preview-img"
+                      />
+                    </div>
+                    <div className="ticket-preview-actions">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={uploadingTicket}
+                        onClick={() => cameraInputRef.current?.click()}
+                      >
+                        <Camera size={13} />
+                        Retake
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={uploadingTicket}
+                        onClick={() => uploadInputRef.current?.click()}
+                      >
+                        <Upload size={13} />
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={uploadingTicket}
+                        onClick={() => setDraft((prev) => ({ ...prev, ticketStubUrl: '' }))}
+                      >
+                        <Trash2 size={13} />
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="ticket-dropzone">
+                    {uploadingTicket ? (
+                      <div className="ticket-uploading">
+                        <Loader2 size={16} />
+                        <span>Processing &amp; saving ticket stub...</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="ticket-dropzone-actions">
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => cameraInputRef.current?.click()}
+                          >
+                            <Camera size={14} />
+                            Scan / Take Photo
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => uploadInputRef.current?.click()}
+                          >
+                            <Upload size={14} />
+                            Upload Stub
+                          </button>
+                        </div>
+                        <span className="field-help">
+                          Snap a photo or scan your paper/digital ticket stub — it will appear in your Ticket Stub Scrapbook.
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {ticketError && (
+                  <div className="error-note" role="alert">
+                    {ticketError}
+                  </div>
+                )}
+              </div>
 
               <div className="field">
                 <label htmlFor="log-review" className="field-label">

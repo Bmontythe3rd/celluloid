@@ -2,6 +2,16 @@ package com.celluloid.app.ui
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.media.ExifInterface
+import android.net.Uri
+import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.celluloid.app.data.CelluloidApiClient
@@ -18,6 +28,7 @@ import com.celluloid.app.model.TheaterDetails
 import com.celluloid.app.model.TheaterSuggestion
 import com.celluloid.app.model.TotpSetupData
 import com.celluloid.app.model.UserSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,10 +37,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
-enum class ViewLayout { GRID, JOURNAL }
+enum class ViewLayout { GRID, JOURNAL, SCRAPBOOK }
 
 data class CelluloidUiState(
     val serverUrl: String = "",
@@ -863,6 +879,120 @@ class CelluloidViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 onDone()
             }.onFailure { err -> handleError(err, "Could not save settings to server.") }
+        }
+    }
+
+    fun getAuthToken(): String = authToken
+
+    fun resolveTicketImageUrl(rawPath: String): String {
+        val trimmed = rawPath.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        val base = api.normalizeBaseUrl(_uiState.value.serverUrl)
+        if (base.isEmpty()) return ""
+        return if (trimmed.startsWith("/")) "$base$trimmed" else "$base/$trimmed"
+    }
+
+    suspend fun uploadTicketStubFromUri(
+        uri: Uri,
+        enhanceScan: Boolean = true,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val url = _uiState.value.serverUrl
+        if (url.isBlank() || authToken.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Not connected to server."))
+        }
+        runCatching {
+            val resolver = getApplication<Application>().contentResolver
+
+            // 1. Read EXIF orientation if available
+            val rotationDegrees = runCatching {
+                resolver.openInputStream(uri)?.use { stream ->
+                    when (ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } ?: 0f
+            }.getOrDefault(0f)
+
+            // 2. Probe dimensions first so high-MP camera images are subsampled safely
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                throw IllegalStateException("Could not decode selected photo.")
+            }
+
+            val maxDim = 1600
+            var sampleSize = 1
+            while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDim * 2) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: throw IllegalStateException("Could not read selected photo.")
+
+            // 3. Apply EXIF rotation if needed
+            val oriented = if (rotationDegrees != 0f) {
+                val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                    if (it != decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            // 4. Downscale smoothly to max 1600px on longest edge
+            val scale = min(1f, maxDim.toFloat() / max(oriented.width, oriented.height).toFloat())
+            val targetW = max(1, (oriented.width * scale).roundToInt())
+            val targetH = max(1, (oriented.height * scale).roundToInt())
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also {
+                    if (it != oriented) oriented.recycle()
+                }
+            } else {
+                oriented
+            }
+
+            // 5. Optional subtle scan enhancement (crisp paper contrast for printed stubs)
+            val finalBitmap = if (enhanceScan) {
+                val out = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                val c = 1.16f
+                val t = (-0.5f * c + 0.5f) * 255f + 6f
+                val cm = ColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, t,
+                        0f, c, 0f, 0f, t,
+                        0f, 0f, c, 0f, t,
+                        0f, 0f, 0f, 1f, 0f,
+                    )
+                )
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = ColorMatrixColorFilter(cm)
+                }
+                canvas.drawBitmap(scaled, 0f, 0f, paint)
+                scaled.recycle()
+                out
+            } else {
+                scaled
+            }
+
+            val bytes = ByteArrayOutputStream().use { baos ->
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+                finalBitmap.recycle()
+                baos.toByteArray()
+            }
+
+            val dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            api.uploadTicketStub(url, authToken, dataUrl)
         }
     }
 }

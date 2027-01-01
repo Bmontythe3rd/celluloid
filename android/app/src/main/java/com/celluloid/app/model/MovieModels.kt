@@ -23,6 +23,7 @@ data class MovieLog(
     val venue: String = "",
     val theaterName: String = "",
     val theaterPlaceId: String = "",
+    val ticketStubUrl: String = "",
     val rewatch: Boolean = false,
     val liked: Boolean = false,
     val createdAt: String = Instant.now().toString(),
@@ -45,6 +46,7 @@ data class MovieLogDraft(
     val venue: String = "",
     val theaterName: String = "",
     val theaterPlaceId: String = "",
+    val ticketStubUrl: String = "",
     val rewatch: Boolean = false,
     val liked: Boolean = false,
 )

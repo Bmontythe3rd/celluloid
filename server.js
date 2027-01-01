@@ -1,5 +1,7 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   generateAuthenticationOptions,
@@ -50,6 +52,8 @@ import {
   getOrphanLogCount,
   getPasskeyById,
   getSessionWithUser,
+  getTicketFileForUser,
+  getTicketsDir,
   getUserById,
   getUserByUsername,
   getUserRecoveryHashes,
@@ -61,6 +65,7 @@ import {
   listUsersWithStats,
   needsInitialSetup,
   renamePasskey,
+  saveTicketFile,
   saveUserSettings,
   setPendingTotpSecret,
   toPublicPasskey,
@@ -83,7 +88,7 @@ const app = express();
 
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w780';
@@ -990,6 +995,104 @@ app.delete('/api/logs/:id', requireAuth, (req, res) => {
     return res.status(404).json({ error: 'Watch entry not found' });
   }
   res.json({ deleted: true });
+});
+
+// ============================================================================
+// Ticket Stub Photo Upload & Authenticated Serving (Scrapbook)
+// ============================================================================
+
+const TICKET_FILENAME_RE = /^[a-f0-9-]{36}\.(jpg|png|webp)$/;
+const MAX_TICKET_BYTES = 8 * 1024 * 1024;
+
+function detectImageType(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { ext: 'webp', mime: 'image/webp' };
+  }
+  return null;
+}
+
+app.post('/api/tickets/upload', requireAuth, (req, res) => {
+  const raw = typeof req.body?.imageData === 'string' ? req.body.imageData.trim() : '';
+  if (!raw) {
+    return res.status(400).json({ error: 'Ticket stub image data is required.' });
+  }
+
+  let base64Payload = raw;
+  const dataUrlMatch = /^data:image\/(?:jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw);
+  if (dataUrlMatch) {
+    base64Payload = dataUrlMatch[1];
+  } else if (raw.startsWith('data:')) {
+    return res.status(400).json({ error: 'Unsupported image format. Please use JPEG, PNG, or WebP.' });
+  }
+
+  const buffer = Buffer.from(base64Payload.replace(/\s+/g, ''), 'base64');
+  if (!buffer.length || buffer.length > MAX_TICKET_BYTES) {
+    return res.status(400).json({
+      error: 'Ticket stub image must be a valid image under 8 MB.',
+    });
+  }
+
+  const detected = detectImageType(buffer);
+  if (!detected) {
+    return res.status(400).json({
+      error: 'File is not a valid JPEG, PNG, or WebP image.',
+    });
+  }
+
+  const filename = `${crypto.randomUUID()}.${detected.ext}`;
+  const targetPath = path.join(getTicketsDir(), filename);
+  try {
+    fs.writeFileSync(targetPath, buffer);
+    saveTicketFile(req.user.id, filename, detected.mime);
+    return res.status(201).json({
+      ticketStubUrl: `/api/tickets/${filename}`,
+    });
+  } catch (err) {
+    try {
+      fs.unlinkSync(targetPath);
+    } catch {
+      // ignore cleanup error
+    }
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to store ticket stub photo.',
+    });
+  }
+});
+
+app.get('/api/tickets/:filename', requireAuth, (req, res) => {
+  const filename = String(req.params.filename ?? '').trim().toLowerCase();
+  if (!TICKET_FILENAME_RE.test(filename)) {
+    return res.status(400).json({ error: 'Invalid ticket image identifier.' });
+  }
+
+  const record = getTicketFileForUser(filename, req.user.id);
+  if (!record || !fs.existsSync(record.filePath)) {
+    return res.status(404).json({ error: 'Ticket stub not found.' });
+  }
+
+  res.setHeader('Content-Type', record.mimeType || 'image/jpeg');
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.sendFile(record.filePath);
 });
 
 // ============================================================================

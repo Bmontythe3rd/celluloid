@@ -7,6 +7,7 @@ import {
   Home,
   Loader2,
   MapPin,
+  Maximize2,
   Pencil,
   RotateCcw,
   Ticket,
@@ -37,6 +38,7 @@ export function FilmDetailModal({
   const [deleting, setDeleting] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
+  const [ticketLightbox, setTicketLightbox] = useState(false);
   const [theaterDetails, setTheaterDetails] = useState<TheaterDetails | null>(null);
   const [loadingTheater, setLoadingTheater] = useState(false);
   const [theaterError, setTheaterError] = useState('');
@@ -279,6 +281,39 @@ export function FilmDetailModal({
           </div>
         )}
 
+        {/* Attached Ticket Stub (Scrapbook Artifact) */}
+        {log.ticketStubUrl && (
+          <div className="detail-ticket-section">
+            <div className="detail-ticket-header">
+              <span className="field-label" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Ticket size={12} />
+                Ticket Stub
+              </span>
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => setTicketLightbox(true)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                <Maximize2 size={11} />
+                Inspect Full Size
+              </button>
+            </div>
+            <button
+              type="button"
+              className="detail-ticket-frame"
+              onClick={() => setTicketLightbox(true)}
+              aria-label="Inspect ticket stub full size"
+            >
+              <img
+                src={log.ticketStubUrl}
+                alt={`${log.title} ticket stub`}
+                className="detail-ticket-img"
+              />
+            </button>
+          </div>
+        )}
+
         {/* Editorial Review Reading Area */}
         <div className="detail-review-section">
           {log.review ? (
@@ -335,6 +370,39 @@ export function FilmDetailModal({
           </button>
         </div>
       </div>
+
+      {ticketLightbox && log.ticketStubUrl && (
+        <div
+          className="ticket-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ticket stub full view"
+          onClick={() => setTicketLightbox(false)}
+        >
+          <button
+            type="button"
+            className="detail-close-float"
+            onClick={() => setTicketLightbox(false)}
+            aria-label="Close ticket stub preview"
+          >
+            <X size={18} />
+          </button>
+          <div className="ticket-lightbox-inner" onClick={(e) => e.stopPropagation()}>
+            <img
+              src={log.ticketStubUrl}
+              alt={`${log.title} ticket stub`}
+              className="ticket-lightbox-img"
+            />
+            <div className="ticket-lightbox-caption">
+              <span className="ticket-lightbox-title">{log.title}</span>
+              <span className="mono" style={{ color: 'var(--silver)', fontSize: 12 }}>
+                {formatLongDate(log.watchedDate)}
+                {log.theaterName ? ` · ${log.theaterName}` : ''}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -39,12 +39,14 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalMovies
@@ -142,6 +144,7 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
     var showLogSheet by remember { mutableStateOf(false) }
     var editingLog by remember { mutableStateOf<MovieLog?>(null) }
     var selectedLog by remember { mutableStateOf<MovieLog?>(null) }
+    var inspectingStubLog by remember { mutableStateOf<MovieLog?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var showAccount by remember { mutableStateOf(false) }
     var connectInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
@@ -546,12 +549,84 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                                         tint = if (state.viewLayout == ViewLayout.JOURNAL) WarmIvory else MutedText,
                                     )
                                 }
+                                IconButton(onClick = { viewModel.setLayout(ViewLayout.SCRAPBOOK) }) {
+                                    Icon(
+                                        Icons.Default.ConfirmationNumber,
+                                        contentDescription = "Ticket Stub Scrapbook",
+                                        tint = if (state.viewLayout == ViewLayout.SCRAPBOOK) WarmIvory else MutedText,
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                if (state.visibleLogs.isEmpty()) {
+                if (state.viewLayout == ViewLayout.SCRAPBOOK) {
+                    val stubLogs = state.visibleLogs.filter { it.ticketStubUrl.isNotBlank() }
+                    val theaterCount = stubLogs.mapNotNull {
+                        it.theaterName.trim().lowercase().takeIf { name -> name.isNotEmpty() }
+                    }.toSet().size
+                    val theaterWithoutStub = state.visibleLogs
+                        .filter { it.ticketStubUrl.isBlank() && it.venue == "theater" }
+                        .take(8)
+                    val backfillLogs = if (theaterWithoutStub.isNotEmpty()) {
+                        theaterWithoutStub
+                    } else {
+                        state.visibleLogs.filter { it.ticketStubUrl.isBlank() }.take(8)
+                    }
+
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        ScrapbookHeaderCard(
+                            stubCount = stubLogs.size,
+                            theaterCount = theaterCount,
+                            selectedYear = state.selectedYear,
+                            onScanNew = {
+                                editingLog = null
+                                showLogSheet = true
+                            },
+                        )
+                    }
+
+                    if (stubLogs.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            ScrapbookEmptyCard(
+                                selectedYear = state.selectedYear,
+                                onScanNew = {
+                                    editingLog = null
+                                    showLogSheet = true
+                                },
+                            )
+                        }
+                    } else {
+                        val indexedStubs = stubLogs.withIndex().toList()
+                        items(
+                            indexedStubs,
+                            key = { "stub_${it.value.id}" },
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) { (idx, log) ->
+                            ScrapbookTicketCard(
+                                log = log,
+                                serialNumber = stubLogs.size - idx,
+                                viewModel = viewModel,
+                                onInspectStub = { inspectingStubLog = log },
+                                onOpenDetail = { selectedLog = log },
+                            )
+                        }
+                    }
+
+                    if (backfillLogs.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            ScrapbookBackfillCard(
+                                logsWithoutStub = backfillLogs,
+                                hasTheaterMatches = theaterWithoutStub.isNotEmpty(),
+                                onAttachStub = { log ->
+                                    editingLog = log
+                                    showLogSheet = true
+                                },
+                            )
+                        }
+                    }
+                } else if (state.visibleLogs.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Box(
                             modifier = Modifier
@@ -586,6 +661,15 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                 }
             }
         }
+    }
+
+    inspectingStubLog?.let { stubLog ->
+        TicketStubFullscreenDialog(
+            log = stubLog,
+            viewModel = viewModel,
+            onDismiss = { inspectingStubLog = null },
+            onOpenDetail = { selectedLog = stubLog },
+        )
     }
 
     if (showLogSheet) {
@@ -1086,6 +1170,7 @@ private fun LogFilmSheet(
     var venue by remember { mutableStateOf(existingLog?.venue ?: "") }
     var theaterName by remember { mutableStateOf(existingLog?.theaterName ?: "") }
     var theaterPlaceId by remember { mutableStateOf(existingLog?.theaterPlaceId ?: "") }
+    var ticketStubUrl by remember { mutableStateOf(existingLog?.ticketStubUrl ?: "") }
     var selectedTheaterDetails by remember { mutableStateOf<TheaterDetails?>(null) }
     var loadingTheaterDetail by remember { mutableStateOf(false) }
     var theaterDetailError by remember { mutableStateOf<String?>(null) }
@@ -1745,6 +1830,17 @@ private fun LogFilmSheet(
                 )
             }
 
+            TicketStubCaptureSection(
+                ticketStubUrl = ticketStubUrl,
+                viewModel = viewModel,
+                onTicketStubChanged = { nextUrl ->
+                    ticketStubUrl = nextUrl
+                    if (nextUrl.isNotBlank() && venue.isBlank()) {
+                        venue = "theater"
+                    }
+                },
+            )
+
             OutlinedTextField(
                 value = review,
                 onValueChange = { review = it },
@@ -1828,6 +1924,7 @@ private fun LogFilmSheet(
                         venue = venue,
                         theaterName = if (venue == "theater") theaterName else "",
                         theaterPlaceId = if (venue == "theater") theaterPlaceId else "",
+                        ticketStubUrl = ticketStubUrl,
                         rewatch = rewatch,
                         liked = liked,
                     )
@@ -1862,6 +1959,7 @@ private fun FilmDetailSheet(
     var theaterDetails by remember(log.id, log.theaterPlaceId) { mutableStateOf<TheaterDetails?>(null) }
     var loadingTheater by remember(log.id, log.theaterPlaceId) { mutableStateOf(false) }
     var theaterError by remember(log.id, log.theaterPlaceId) { mutableStateOf<String?>(null) }
+    var showTicketLightbox by remember(log.id, log.ticketStubUrl) { mutableStateOf(false) }
 
     LaunchedEffect(log.id, log.venue, log.theaterPlaceId, hasGoogleMapsConfigured) {
         theaterDetails = null
@@ -2093,6 +2191,81 @@ private fun FilmDetailSheet(
                     }
                 }
 
+                // Attached Ticket Stub (Scrapbook Artifact)
+                if (log.ticketStubUrl.isNotBlank()) {
+                    Surface(
+                        color = CardSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showTicketLightbox = true },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.ConfirmationNumber,
+                                        contentDescription = null,
+                                        tint = SecondaryText,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        "TICKET STUB",
+                                        color = SecondaryText,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.5.sp,
+                                        letterSpacing = 1.sp,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Fullscreen,
+                                        contentDescription = null,
+                                        tint = SecondaryText,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        "Tap to inspect",
+                                        color = SecondaryText,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(210.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF060607))
+                                    .padding(8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TicketStubImage(
+                                    ticketStubUrl = log.ticketStubUrl,
+                                    viewModel = viewModel,
+                                    contentDescription = "${log.title} ticket stub",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (log.review.isNotBlank()) {
                     Text(
                         log.review,
@@ -2147,6 +2320,14 @@ private fun FilmDetailSheet(
                 Spacer(Modifier.height(12.dp))
             }
         }
+    }
+
+    if (showTicketLightbox && log.ticketStubUrl.isNotBlank()) {
+        TicketStubFullscreenDialog(
+            log = log,
+            viewModel = viewModel,
+            onDismiss = { showTicketLightbox = false },
+        )
     }
 }
 

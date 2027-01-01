@@ -48,6 +48,7 @@ import { StarDisplay } from './components/StarRating';
 import { LogMovieModal } from './components/LogMovieModal';
 import { FilmDetailModal } from './components/FilmDetailModal';
 import { SettingsModal } from './components/SettingsModal';
+import { TicketScrapbook } from './components/TicketScrapbook';
 import { AuthScreen } from './components/AuthScreen';
 import { AccountModal } from './components/AccountModal';
 import { CelluloidLogo } from './components/CelluloidLogo';
@@ -730,6 +731,19 @@ export default function App() {
                 <List size={13} />
                 Journal
               </button>
+              <button
+                type="button"
+                className={`segmented-btn ${viewMode === 'scrapbook' ? 'segmented-btn--active' : ''}`}
+                onClick={() => setViewMode('scrapbook')}
+              >
+                <Ticket size={13} />
+                Scrapbook
+                {yearScopedLogs.filter((l) => Boolean(l.ticketStubUrl)).length > 0 && (
+                  <span className="mono" style={{ opacity: 0.72, fontSize: 11 }}>
+                    ({yearScopedLogs.filter((l) => Boolean(l.ticketStubUrl)).length})
+                  </span>
+                )}
+              </button>
             </div>
           </div>
         </div>
@@ -740,6 +754,20 @@ export default function App() {
             <div className="empty-state">
               <p className="empty-copy">Loading your watch archive...</p>
             </div>
+          ) : viewMode === 'scrapbook' ? (
+            <TicketScrapbook
+              logs={visibleLogs}
+              selectedYear={selectedYear}
+              onSelectLog={setActiveLog}
+              onEditLog={(log) => {
+                setEditingLog(log);
+                setLogModalOpen(true);
+              }}
+              onLogNew={() => {
+                setEditingLog(null);
+                setLogModalOpen(true);
+              }}
+            />
           ) : visibleLogs.length === 0 ? (
             <div className="empty-state">
               <h3 className="empty-title">

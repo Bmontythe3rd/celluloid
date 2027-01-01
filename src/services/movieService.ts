@@ -121,3 +121,11 @@ export async function fetchTheaterDetails(
   const qs = sessionToken ? `?sessionToken=${encodeURIComponent(sessionToken)}` : '';
   return apiJson<TheaterDetails>(`/api/theaters/${encodeURIComponent(placeId)}${qs}`, { signal });
 }
+
+export async function uploadTicketStub(imageData: string): Promise<string> {
+  const data = await apiJson<{ ticketStubUrl: string }>('/api/tickets/upload', {
+    method: 'POST',
+    body: JSON.stringify({ imageData }),
+  });
+  return data.ticketStubUrl;
+}

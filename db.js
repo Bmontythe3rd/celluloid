@@ -5,8 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 
 const DEFAULT_DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const DB_PATH = path.resolve(process.env.CELLULOID_DB_PATH || path.join(DEFAULT_DATA_DIR, 'celluloid.db'));
+const TICKETS_DIR = path.join(path.dirname(DB_PATH), 'tickets');
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+fs.mkdirSync(TICKETS_DIR, { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
@@ -32,6 +34,7 @@ db.exec(`
     venue TEXT NOT NULL DEFAULT '',
     theater_name TEXT NOT NULL DEFAULT '',
     theater_place_id TEXT NOT NULL DEFAULT '',
+    ticket_stub_url TEXT NOT NULL DEFAULT '',
     rewatch INTEGER NOT NULL DEFAULT 0,
     liked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -40,6 +43,15 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_movie_logs_watched_year ON movie_logs(watched_year DESC, watched_date DESC);
   CREATE INDEX IF NOT EXISTS idx_movie_logs_watched_date ON movie_logs(watched_date DESC);
+
+  CREATE TABLE IF NOT EXISTS ticket_files (
+    filename TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mime_type TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_ticket_files_user ON ticket_files(user_id);
 
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -133,6 +145,9 @@ if (!existingColumns.includes('theater_name')) {
 if (!existingColumns.includes('theater_place_id')) {
   db.exec("ALTER TABLE movie_logs ADD COLUMN theater_place_id TEXT NOT NULL DEFAULT '';");
 }
+if (!existingColumns.includes('ticket_stub_url')) {
+  db.exec("ALTER TABLE movie_logs ADD COLUMN ticket_stub_url TEXT NOT NULL DEFAULT '';");
+}
 db.exec(
   'CREATE INDEX IF NOT EXISTS idx_movie_logs_user_year ON movie_logs(user_id, watched_year DESC, watched_date DESC);'
 );
@@ -172,6 +187,20 @@ function sanitizeVenue(raw) {
   if (val === 'theater' || val === 'theatre' || val === 'cinema') return 'theater';
   if (val === 'home') return 'home';
   return '';
+}
+
+const TICKET_STUB_URL_RE = /^\/api\/tickets\/([a-f0-9-]{36}\.(?:jpg|jpeg|png|webp))$/i;
+
+function sanitizeTicketStubUrl(raw) {
+  const trimmed = String(raw ?? '').trim().slice(0, 200);
+  if (!trimmed) return '';
+  const match = TICKET_STUB_URL_RE.exec(trimmed);
+  return match ? `/api/tickets/${match[1].toLowerCase()}` : '';
+}
+
+function extractTicketFilename(ticketStubUrl) {
+  const match = TICKET_STUB_URL_RE.exec(String(ticketStubUrl ?? '').trim());
+  return match ? match[1].toLowerCase() : '';
 }
 
 function sanitizePlaceId(raw) {
@@ -228,6 +257,7 @@ function sanitizeLogInput(input) {
   }
   const theaterName = venue === 'theater' ? rawTheaterName : '';
   const theaterPlaceId = venue === 'theater' ? rawTheaterPlaceId : '';
+  const ticketStubUrl = sanitizeTicketStubUrl(input?.ticketStubUrl);
 
   return {
     title,
@@ -246,6 +276,7 @@ function sanitizeLogInput(input) {
     venue,
     theaterName,
     theaterPlaceId,
+    ticketStubUrl,
     rewatch: Boolean(input?.rewatch),
     liked: Boolean(input?.liked),
   };
@@ -284,6 +315,7 @@ function rowToLog(row) {
     venue,
     theaterName: venue === 'theater' ? String(row.theater_name ?? '').trim() : '',
     theaterPlaceId: venue === 'theater' ? sanitizePlaceId(row.theater_place_id) : '',
+    ticketStubUrl: sanitizeTicketStubUrl(row.ticket_stub_url),
     rewatch: Boolean(row.rewatch),
     liked: Boolean(row.liked),
     createdAt: row.created_at,
@@ -352,21 +384,36 @@ const stmtInsertLog = db.prepare(`
   INSERT INTO movie_logs (
     id, user_id, title, release_year, watched_date, watched_year, rating, review,
     director, poster_url, backdrop_url, runtime_minutes, genres_json,
-    tags_json, tmdb_id, venue, theater_name, theater_place_id, rewatch, liked, created_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    tags_json, tmdb_id, venue, theater_name, theater_place_id, ticket_stub_url, rewatch, liked, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const stmtUpdateLog = db.prepare(`
   UPDATE movie_logs SET
     title = ?, release_year = ?, watched_date = ?, watched_year = ?,
     rating = ?, review = ?, director = ?, poster_url = ?, backdrop_url = ?,
     runtime_minutes = ?, genres_json = ?, tags_json = ?, tmdb_id = ?,
-    venue = ?, theater_name = ?, theater_place_id = ?, rewatch = ?, liked = ?, updated_at = ?
+    venue = ?, theater_name = ?, theater_place_id = ?, ticket_stub_url = ?, rewatch = ?, liked = ?, updated_at = ?
   WHERE id = ? AND user_id = ?
 `);
 const stmtDeleteLog = db.prepare('DELETE FROM movie_logs WHERE id = ? AND user_id = ?');
 const stmtClaimOrphanLogs = db.prepare("UPDATE movie_logs SET user_id = ? WHERE user_id = ''");
 const stmtDeleteLogsByUser = db.prepare('DELETE FROM movie_logs WHERE user_id = ?');
 const stmtCountOrphanLogs = db.prepare("SELECT COUNT(*) AS count FROM movie_logs WHERE user_id = ''");
+const stmtCountTicketUrlRefs = db.prepare(
+  'SELECT COUNT(*) AS count FROM movie_logs WHERE user_id = ? AND ticket_stub_url = ?'
+);
+
+// Prepared statements — Ticket Stub Files
+const stmtInsertTicketFile = db.prepare(`
+  INSERT INTO ticket_files (filename, user_id, mime_type, created_at)
+  VALUES (?, ?, ?, ?)
+`);
+const stmtGetTicketFileForUser = db.prepare(
+  'SELECT filename, user_id, mime_type, created_at FROM ticket_files WHERE filename = ? AND user_id = ?'
+);
+const stmtDeleteTicketFileForUser = db.prepare(
+  'DELETE FROM ticket_files WHERE filename = ? AND user_id = ?'
+);
 
 // Prepared statements — Settings
 const stmtGetSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
@@ -929,6 +976,51 @@ export function consumeAppLoginRequest(id, pollSecretHash) {
   return { status: 'expired' };
 }
 
+export function getTicketsDir() {
+  return TICKETS_DIR;
+}
+
+export function saveTicketFile(userId, filename, mimeType) {
+  const now = new Date().toISOString();
+  stmtInsertTicketFile.run(filename, userId, mimeType, now);
+}
+
+export function getTicketFileForUser(filename, userId) {
+  const row = stmtGetTicketFileForUser.get(filename, userId);
+  if (!row) return null;
+  return {
+    filename: row.filename,
+    userId: row.user_id,
+    mimeType: row.mime_type,
+    filePath: path.join(TICKETS_DIR, row.filename),
+    createdAt: row.created_at,
+  };
+}
+
+function resolveOwnedTicketStubUrl(userId, candidateUrl) {
+  const cleanUrl = sanitizeTicketStubUrl(candidateUrl);
+  if (!cleanUrl) return '';
+  const filename = extractTicketFilename(cleanUrl);
+  if (!filename) return '';
+  const owned = stmtGetTicketFileForUser.get(filename, userId);
+  return owned ? cleanUrl : '';
+}
+
+function cleanupUnusedTicketFile(userId, ticketStubUrl) {
+  const cleanUrl = sanitizeTicketStubUrl(ticketStubUrl);
+  if (!cleanUrl) return;
+  const refs = Number(stmtCountTicketUrlRefs.get(userId, cleanUrl)?.count ?? 0);
+  if (refs > 0) return;
+  const filename = extractTicketFilename(cleanUrl);
+  if (!filename) return;
+  stmtDeleteTicketFileForUser.run(filename, userId);
+  try {
+    fs.unlinkSync(path.join(TICKETS_DIR, filename));
+  } catch {
+    // ignore missing file
+  }
+}
+
 // Movie Logs CRUD (strictly scoped by userId)
 export function listMovieLogs(userId, year = null) {
   const rows =
@@ -940,6 +1032,7 @@ export function listMovieLogs(userId, year = null) {
 
 export function createMovieLog(userId, input) {
   const clean = sanitizeLogInput(input);
+  const ownedTicketStubUrl = resolveOwnedTicketStubUrl(userId, clean.ticketStubUrl);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   stmtInsertLog.run(
@@ -961,6 +1054,7 @@ export function createMovieLog(userId, input) {
     clean.venue,
     clean.theaterName,
     clean.theaterPlaceId,
+    ownedTicketStubUrl,
     clean.rewatch ? 1 : 0,
     clean.liked ? 1 : 0,
     now,
@@ -976,6 +1070,7 @@ export function importMovieLogs(userId, items) {
   try {
     for (const item of items) {
       const clean = sanitizeLogInput(item);
+      const ownedTicketStubUrl = resolveOwnedTicketStubUrl(userId, clean.ticketStubUrl);
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
       stmtInsertLog.run(
@@ -997,6 +1092,7 @@ export function importMovieLogs(userId, items) {
         clean.venue,
         clean.theaterName,
         clean.theaterPlaceId,
+        ownedTicketStubUrl,
         clean.rewatch ? 1 : 0,
         clean.liked ? 1 : 0,
         now,
@@ -1016,6 +1112,8 @@ export function updateMovieLog(userId, id, input) {
   const existing = stmtGetLogByIdAndUser.get(id, userId);
   if (!existing) return null;
   const clean = sanitizeLogInput(input);
+  const ownedTicketStubUrl = resolveOwnedTicketStubUrl(userId, clean.ticketStubUrl);
+  const previousTicketUrl = sanitizeTicketStubUrl(existing.ticket_stub_url);
   const now = new Date().toISOString();
   stmtUpdateLog.run(
     clean.title,
@@ -1034,17 +1132,26 @@ export function updateMovieLog(userId, id, input) {
     clean.venue,
     clean.theaterName,
     clean.theaterPlaceId,
+    ownedTicketStubUrl,
     clean.rewatch ? 1 : 0,
     clean.liked ? 1 : 0,
     now,
     id,
     userId
   );
+  if (previousTicketUrl && previousTicketUrl !== ownedTicketStubUrl) {
+    cleanupUnusedTicketFile(userId, previousTicketUrl);
+  }
   return rowToLog(stmtGetLogByIdAndUser.get(id, userId));
 }
 
 export function deleteMovieLog(userId, id) {
+  const existing = stmtGetLogByIdAndUser.get(id, userId);
+  const previousTicketUrl = sanitizeTicketStubUrl(existing?.ticket_stub_url);
   const result = stmtDeleteLog.run(id, userId);
+  if (result.changes > 0 && previousTicketUrl) {
+    cleanupUnusedTicketFile(userId, previousTicketUrl);
+  }
   return result.changes > 0;
 }
 

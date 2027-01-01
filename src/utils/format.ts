@@ -110,6 +110,49 @@ export function sanitizePlaceId(raw: string | undefined | null): string {
   return /^[A-Za-z0-9_-]{1,256}$/.test(trimmed) ? trimmed : '';
 }
 
+export function sanitizeTicketStubUrl(raw: string | undefined | null): string {
+  const trimmed = String(raw ?? '').trim().slice(0, 200);
+  if (!trimmed) return '';
+  const match = /^\/api\/tickets\/([a-f0-9-]{36}\.(?:jpg|jpeg|png|webp))$/i.exec(trimmed);
+  return match ? `/api/tickets/${match[1].toLowerCase()}` : '';
+}
+
+export async function processTicketStubFile(
+  file: File,
+  enhanceScan: boolean
+): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode image file.'));
+      el.src = objectUrl;
+    });
+
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Browser canvas unavailable.');
+    }
+
+    if (enhanceScan) {
+      ctx.filter = 'contrast(1.18) brightness(1.04) saturate(0.92)';
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', 0.86);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function sanitizeMovieDraft(draft: MovieLogDraft): MovieLogDraft {
   const rawWatched = draft.watchedDate.trim();
   const dateMatch = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(rawWatched);
@@ -173,6 +216,7 @@ export function sanitizeMovieDraft(draft: MovieLogDraft): MovieLogDraft {
     venue,
     theaterName,
     theaterPlaceId,
+    ticketStubUrl: sanitizeTicketStubUrl(draft.ticketStubUrl),
     rewatch: Boolean(draft.rewatch),
     liked: Boolean(draft.liked),
   };
@@ -348,6 +392,7 @@ export function parseLetterboxdCsv(csvText: string): MovieLogDraft[] {
         venue: sanitizeVenue(rawVenue),
         theaterName: rawTheaterName,
         theaterPlaceId: rawTheaterPlaceId,
+        ticketStubUrl: '',
         rewatch: rewatchStr === 'yes' || rewatchStr === 'true' || rewatchStr === '1',
         liked: likedStr === 'yes' || likedStr === 'true' || likedStr === '1',
       })

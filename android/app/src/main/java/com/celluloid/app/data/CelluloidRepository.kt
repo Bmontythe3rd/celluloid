@@ -473,6 +473,29 @@ class CelluloidApiClient {
         )
     }
 
+    suspend fun uploadTicketStub(
+        baseUrl: String,
+        token: String,
+        imageDataUrl: String,
+    ): String = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val body = JSONObject().apply {
+            put("imageData", imageDataUrl)
+        }
+        val json = requestJson(
+            method = "POST",
+            urlStr = "$normalized/api/tickets/upload",
+            body = body,
+            token = token,
+            readTimeoutMs = 25000,
+        )
+        val url = json.optString("ticketStubUrl", "")
+        if (url.isBlank()) {
+            throw IllegalStateException("Server did not return a ticket stub URL.")
+        }
+        url
+    }
+
     private fun parseAuthUser(obj: JSONObject): AuthUser = AuthUser(
         id = obj.optString("id", ""),
         username = obj.optString("username", ""),
@@ -519,6 +542,7 @@ class CelluloidApiClient {
             put("venue", draft.venue)
             put("theaterName", if (draft.venue == "theater") draft.theaterName.trim().take(200) else "")
             put("theaterPlaceId", if (draft.venue == "theater") draft.theaterPlaceId.trim().take(256) else "")
+            put("ticketStubUrl", draft.ticketStubUrl.trim().take(200))
             put("rewatch", draft.rewatch)
             put("liked", draft.liked)
         }
@@ -542,6 +566,7 @@ class CelluloidApiClient {
         venue = obj.optString("venue", ""),
         theaterName = obj.optString("theaterName", ""),
         theaterPlaceId = obj.optString("theaterPlaceId", ""),
+        ticketStubUrl = obj.optString("ticketStubUrl", ""),
         rewatch = obj.optBoolean("rewatch", false),
         liked = obj.optBoolean("liked", false),
         createdAt = obj.optString("createdAt", ""),
@@ -575,11 +600,12 @@ class CelluloidApiClient {
         urlStr: String,
         body: JSONObject? = null,
         token: String? = null,
+        readTimeoutMs: Int = 10000,
     ): JSONObject {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 8000
-            readTimeout = 10000
+            readTimeout = readTimeoutMs
             setRequestProperty("Accept", "application/json")
             if (!token.isNullOrBlank()) {
                 setRequestProperty("Authorization", "Bearer $token")

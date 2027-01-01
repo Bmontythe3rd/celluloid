@@ -18,6 +18,7 @@ export interface MovieLog {
   venue: WatchVenue;
   theaterName: string;
   theaterPlaceId: string;
+  ticketStubUrl: string;
   rewatch: boolean;
   liked: boolean;
   createdAt: string;
@@ -132,5 +133,5 @@ export interface SearchMovieResult {
   overview: string;
 }
 
-export type ViewMode = 'grid' | 'journal';
+export type ViewMode = 'grid' | 'journal' | 'scrapbook';
 export type SortMode = 'watched-desc' | 'watched-asc' | 'rating-desc' | 'release-desc' | 'title-asc';
