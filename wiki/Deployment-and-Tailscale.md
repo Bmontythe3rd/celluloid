@@ -11,9 +11,6 @@ Celluloid is built to run privately on a home server, NAS, Raspberry Pi, or VPS 
 ```bash
 git clone https://github.com/Bmontythe3rd/celluloid.git
 cd celluloid
-# If running from the feature branch before PR #1 is merged:
-git checkout feat/celluloid-web-and-android
-
 docker compose up -d --build
 ```
 

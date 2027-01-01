@@ -125,7 +125,6 @@ celluloid/
    git clone https://github.com/Bmontythe3rd/celluloid.git
    cd celluloid
    ```
-   *(If you are pulling from the active feature branch before PR #1 is merged, run `git checkout feat/celluloid-web-and-android`.)*
 
 2. **Optional — Bind strictly to your Tailscale IP** in `docker-compose.yml`:
    ```yaml
@@ -212,14 +211,14 @@ HOST=0.0.0.0 PORT=8080 npm start
 
 ## Full Documentation (Wiki)
 
-Every part of Celluloid is documented in depth in the **[Wiki](wiki/Home.md)** (also mirrored to the GitHub **Wiki** tab via `.github/workflows/sync-wiki.yml`):
+Every part of Celluloid is documented in depth in the **[Celluloid Wiki](https://github.com/Bmontythe3rd/celluloid/wiki)** (source tracked in [`wiki/`](wiki/Home.md)):
 
-- **[Home](wiki/Home.md)** — Documentation overview & quick navigation
-- **[Architecture Overview](wiki/Architecture-Overview.md)** — End-to-end system design, data flows, and multi-client architecture
-- **[Design System](wiki/Design-System.md)** — Criterion/MUBI obsidian aesthetic, typography, color tokens, and UI patterns across Web & Android
-- **[Backend and Database](wiki/Backend-and-Database.md)** — SQLite WAL schema, all tables, indexes, non-destructive migrations, and sanitization rules
-- **[API Reference](wiki/API-Reference.md)** — Complete REST API specification for Auth, 2FA, WebAuthn, Admin Users, Movie Logs, Settings, TMDB & Google Places
-- **[Authentication and Security](wiki/Authentication-and-Security.md)** — `scrypt` hashing, TOTP 2FA & recovery codes, WebAuthn Passkeys & FIDO2 keys, session security, and Android browser-handoff login
-- **[Deployment and Tailscale](wiki/Deployment-and-Tailscale.md)** — Docker Compose, Tailscale Serve HTTPS, reverse proxies, backups, and upgrades
-- **[Android Companion App](wiki/Android-Companion-App.md)** — Kotlin/Compose architecture, state management, Material 3 components, Passkey handoff, and APK builds
-- **[Integrations and Data](wiki/Integrations-and-Data.md)** — TMDB metadata enrichment, Google Maps Places API (New) compliance, and Letterboxd CSV import/export
+- **[Home](https://github.com/Bmontythe3rd/celluloid/wiki)** — Documentation overview & quick navigation
+- **[Architecture Overview](https://github.com/Bmontythe3rd/celluloid/wiki/Architecture-Overview)** — End-to-end system design, data flows, and multi-client architecture
+- **[Design System](https://github.com/Bmontythe3rd/celluloid/wiki/Design-System)** — Criterion/MUBI obsidian aesthetic, typography, color tokens, and UI patterns across Web & Android
+- **[Backend and Database](https://github.com/Bmontythe3rd/celluloid/wiki/Backend-and-Database)** — SQLite WAL schema, all tables, indexes, non-destructive migrations, and sanitization rules
+- **[API Reference](https://github.com/Bmontythe3rd/celluloid/wiki/API-Reference)** — Complete REST API specification for Auth, 2FA, WebAuthn, Admin Users, Movie Logs, Settings, TMDB & Google Places
+- **[Authentication and Security](https://github.com/Bmontythe3rd/celluloid/wiki/Authentication-and-Security)** — `scrypt` hashing, TOTP 2FA & recovery codes, WebAuthn Passkeys & FIDO2 keys, session security, and Android browser-handoff login
+- **[Deployment and Tailscale](https://github.com/Bmontythe3rd/celluloid/wiki/Deployment-and-Tailscale)** — Docker Compose, Tailscale Serve HTTPS, reverse proxies, backups, and upgrades
+- **[Android Companion App](https://github.com/Bmontythe3rd/celluloid/wiki/Android-Companion-App)** — Kotlin/Compose architecture, state management, Material 3 components, Passkey handoff, and APK builds
+- **[Integrations and Data](https://github.com/Bmontythe3rd/celluloid/wiki/Integrations-and-Data)** — TMDB metadata enrichment, Google Maps Places API (New) compliance, and Letterboxd CSV import/export
