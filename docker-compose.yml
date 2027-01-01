@@ -12,5 +12,7 @@ services:
       - DATA_DIR=/app/data
       # Optional: set your TMDB API key or Read Access Token here, or configure it in the app Settings UI
       # - TMDB_API_KEY=your_tmdb_key_here
+      # Optional: set a Google Maps Places API (New) key for movie theater autocomplete and live theater details
+      # - GOOGLE_MAPS_API_KEY=your_google_maps_api_key_here
     volumes:
       - ./data:/app/data

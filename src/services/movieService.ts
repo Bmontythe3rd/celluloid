@@ -1,4 +1,11 @@
-import type { MovieLog, MovieLogDraft, SearchMovieResult, UserSettings } from '../types';
+import type {
+  MovieLog,
+  MovieLogDraft,
+  SearchMovieResult,
+  TheaterDetails,
+  TheaterSuggestion,
+  UserSettings,
+} from '../types';
 import { sanitizeMovieDraft } from '../utils/format';
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -61,6 +68,8 @@ export async function fetchSettings(): Promise<UserSettings> {
 export async function saveSettings(next: {
   annualGoal: number;
   tmdbApiKey: string;
+  googleMapsApiKey?: string;
+  clearGoogleMapsApiKey?: boolean;
 }): Promise<UserSettings> {
   return apiJson<UserSettings>('/api/settings', {
     method: 'PUT',
@@ -84,4 +93,26 @@ export async function fetchTmdbDetails(tmdbId: number): Promise<SearchMovieResul
   const resp = await fetch(`/api/movies/tmdb/${tmdbId}`);
   if (!resp.ok) return null;
   return resp.json();
+}
+
+export async function autocompleteTheaters(
+  input: string,
+  sessionToken?: string,
+  signal?: AbortSignal
+): Promise<TheaterSuggestion[]> {
+  const data = await apiJson<{ suggestions: TheaterSuggestion[] }>('/api/theaters/autocomplete', {
+    method: 'POST',
+    body: JSON.stringify({ input, sessionToken }),
+    signal,
+  });
+  return Array.isArray(data.suggestions) ? data.suggestions : [];
+}
+
+export async function fetchTheaterDetails(
+  placeId: string,
+  sessionToken?: string,
+  signal?: AbortSignal
+): Promise<TheaterDetails> {
+  const qs = sessionToken ? `?sessionToken=${encodeURIComponent(sessionToken)}` : '';
+  return apiJson<TheaterDetails>(`/api/theaters/${encodeURIComponent(placeId)}${qs}`, { signal });
 }

@@ -62,7 +62,11 @@ export function PosterCard({ log, onSelect }: PosterCardProps) {
         <div className="poster-resting-bar">
           <StarDisplay rating={log.rating} size={11.5} />
           <span className="poster-flags">
-            {log.venue === 'theater' && <Ticket size={11} aria-label="Movie Theater" />}
+            {log.venue === 'theater' && (
+              <span title={log.theaterName ? `Movie Theater: ${log.theaterName}` : 'Movie Theater'}>
+                <Ticket size={11} aria-label={log.theaterName || 'Movie Theater'} />
+              </span>
+            )}
             {log.venue === 'home' && <Home size={11} aria-label="At Home" />}
             {log.rewatch && <RotateCcw size={11} />}
             {log.liked && <Heart size={11} className="poster-flag-liked" fill="currentColor" />}
@@ -72,6 +76,9 @@ export function PosterCard({ log, onSelect }: PosterCardProps) {
         {/* Rich hover reveal veil */}
         <div className="poster-hover-veil">
           {log.review && <p className="poster-hover-review">“{log.review}”</p>}
+          {log.venue === 'theater' && log.theaterName && (
+            <div className="poster-hover-theater">{log.theaterName}</div>
+          )}
           <div className="poster-hover-meta">
             <StarDisplay rating={log.rating} size={12} />
             <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>

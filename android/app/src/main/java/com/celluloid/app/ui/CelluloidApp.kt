@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalMovies
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
@@ -73,6 +75,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -88,8 +92,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,6 +103,7 @@ import coil.compose.AsyncImage
 import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
+import com.celluloid.app.model.TheaterDetails
 import com.celluloid.app.ui.theme.CardSurface
 import com.celluloid.app.ui.theme.CelluloidAmber
 import com.celluloid.app.ui.theme.CinemaCrimson
@@ -325,7 +332,7 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                         OutlinedTextField(
                             value = state.searchQuery,
                             onValueChange = { viewModel.setSearchQuery(it) },
-                            placeholder = { Text("Filter by title, director, or review...", color = MutedText) },
+                            placeholder = { Text("Filter by title, director, theater, or review...", color = MutedText) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MutedText) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -459,6 +466,8 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
     selectedLog?.let { log ->
         FilmDetailSheet(
             log = log,
+            viewModel = viewModel,
+            hasGoogleMapsConfigured = state.settings.hasGoogleMapsKey,
             onDismiss = { selectedLog = null },
             onEdit = {
                 selectedLog = null
@@ -477,9 +486,17 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
             initialGoal = state.settings.annualGoal,
             initialTmdbKey = state.settings.tmdbApiKey,
             hasServerTmdbKey = state.settings.hasServerTmdbKey,
+            hasSavedGoogleMapsKey = state.settings.hasSavedGoogleMapsKey,
+            hasServerGoogleMapsKey = state.settings.hasServerGoogleMapsKey,
             onDismiss = { showSettings = false },
-            onSave = { url, goal, key ->
-                viewModel.saveSettings(url, goal, key) { showSettings = false }
+            onSave = { url, goal, tmdbKey, googleMapsKey, clearGoogleMapsKey ->
+                viewModel.saveSettings(
+                    serverUrl = url,
+                    annualGoal = goal,
+                    tmdbApiKey = tmdbKey,
+                    googleMapsApiKey = googleMapsKey,
+                    clearGoogleMapsApiKey = clearGoogleMapsKey,
+                ) { showSettings = false }
             },
         )
     }
@@ -855,6 +872,7 @@ private fun JournalRowCard(log: MovieLog, onClick: () -> Unit) {
                     text = buildString {
                         append(log.watchedDate)
                         if (log.director.isNotBlank()) append(" · ${log.director}")
+                        if (log.venue == "theater" && log.theaterName.isNotBlank()) append(" · ${log.theaterName}")
                     },
                     color = SecondaryText,
                     fontSize = 12.sp,
@@ -904,6 +922,7 @@ private fun LogFilmSheet(
 ) {
     val state by viewModel.uiState.collectAsState()
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var step by remember { mutableStateOf(if (existingLog != null) "details" else "search") }
@@ -920,10 +939,37 @@ private fun LogFilmSheet(
     var genres by remember { mutableStateOf(existingLog?.genres ?: emptyList()) }
     var rating by remember { mutableDoubleStateOf(existingLog?.rating ?: 0.0) }
     var venue by remember { mutableStateOf(existingLog?.venue ?: "") }
+    var theaterName by remember { mutableStateOf(existingLog?.theaterName ?: "") }
+    var theaterPlaceId by remember { mutableStateOf(existingLog?.theaterPlaceId ?: "") }
+    var selectedTheaterDetails by remember { mutableStateOf<TheaterDetails?>(null) }
+    var loadingTheaterDetail by remember { mutableStateOf(false) }
+    var theaterDetailError by remember { mutableStateOf<String?>(null) }
     var liked by remember { mutableStateOf(existingLog?.liked ?: false) }
     var rewatch by remember { mutableStateOf(existingLog?.rewatch ?: false) }
     var tagsText by remember { mutableStateOf(existingLog?.tags?.joinToString(", ") ?: "") }
     var review by remember { mutableStateOf(existingLog?.review ?: "") }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.clearTheaterSearch() }
+    }
+
+    LaunchedEffect(venue, theaterPlaceId, state.settings.hasGoogleMapsKey) {
+        if (
+            venue == "theater" &&
+            theaterPlaceId.isNotBlank() &&
+            state.settings.hasGoogleMapsKey &&
+            selectedTheaterDetails?.placeId != theaterPlaceId
+        ) {
+            loadingTheaterDetail = true
+            theaterDetailError = null
+            viewModel.fetchTheaterDetails(theaterPlaceId, finishSession = false)
+                .onSuccess { details -> selectedTheaterDetails = details }
+                .onFailure { err ->
+                    theaterDetailError = err.message ?: "Could not load live theater details."
+                }
+            loadingTheaterDetail = false
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1169,7 +1215,14 @@ private fun LogFilmSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilterChip(
                         selected = venue == "home",
-                        onClick = { venue = if (venue == "home") "" else "home" },
+                        onClick = {
+                            venue = if (venue == "home") "" else "home"
+                            theaterName = ""
+                            theaterPlaceId = ""
+                            selectedTheaterDetails = null
+                            theaterDetailError = null
+                            viewModel.clearTheaterSearch()
+                        },
                         shape = CircleShape,
                         label = { Text("At Home") },
                         leadingIcon = {
@@ -1183,7 +1236,18 @@ private fun LogFilmSheet(
                     )
                     FilterChip(
                         selected = venue == "theater",
-                        onClick = { venue = if (venue == "theater") "" else "theater" },
+                        onClick = {
+                            if (venue == "theater") {
+                                venue = ""
+                                theaterName = ""
+                                theaterPlaceId = ""
+                                selectedTheaterDetails = null
+                                theaterDetailError = null
+                                viewModel.clearTheaterSearch()
+                            } else {
+                                venue = "theater"
+                            }
+                        },
                         shape = CircleShape,
                         label = { Text("Movie Theater") },
                         leadingIcon = {
@@ -1195,6 +1259,187 @@ private fun LogFilmSheet(
                             selectedLeadingIconColor = ObsidianBg,
                         ),
                     )
+                }
+            }
+
+            if (venue == "theater") {
+                Surface(
+                    color = CardSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            if (state.settings.hasGoogleMapsKey) "Movie Theater (Google Maps Lookup)" else "Movie Theater (optional)",
+                            color = SecondaryText,
+                            fontSize = 11.5.sp,
+                        )
+                        if (theaterPlaceId.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.Place,
+                                    contentDescription = null,
+                                    tint = WarmIvory,
+                                    modifier = Modifier.padding(top = 2.dp).size(18.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        selectedTheaterDetails?.name?.ifBlank { theaterName } ?: theaterName.ifBlank { "Selected Theater" },
+                                        color = WarmIvory,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    if (loadingTheaterDetail) {
+                                        Text(
+                                            "Loading live address from Google Maps...",
+                                            color = SecondaryText,
+                                            fontSize = 12.sp,
+                                        )
+                                    } else {
+                                        selectedTheaterDetails?.formattedAddress?.takeIf { it.isNotBlank() }?.let { addr ->
+                                            Text(addr, color = SecondaryText, fontSize = 12.sp)
+                                        }
+                                        selectedTheaterDetails?.mapsUrl?.takeIf { it.isNotBlank() }?.let { mapsUrl ->
+                                            TextButton(
+                                                onClick = { runCatching { uriHandler.openUri(mapsUrl) } },
+                                                contentPadding = PaddingValues(0.dp),
+                                            ) {
+                                                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = WarmIvory)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("View on Google Maps", color = WarmIvory, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        theaterName = ""
+                                        theaterPlaceId = ""
+                                        selectedTheaterDetails = null
+                                        theaterDetailError = null
+                                        viewModel.clearTheaterSearch()
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear theater", tint = SecondaryText)
+                                }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = theaterName,
+                                onValueChange = { next ->
+                                    theaterName = next
+                                    theaterPlaceId = ""
+                                    selectedTheaterDetails = null
+                                    theaterDetailError = null
+                                    viewModel.searchTheaters(next)
+                                },
+                                placeholder = {
+                                    Text(
+                                        if (state.settings.hasGoogleMapsKey) {
+                                            "Search Google Maps — e.g. AMC Lincoln Square..."
+                                        } else {
+                                            "Type theater name (or add Google Maps key in Settings)"
+                                        },
+                                        fontSize = 13.sp,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Place, contentDescription = null, tint = MutedText)
+                                },
+                                trailingIcon = if (state.theaterSearching) {
+                                    {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = WarmIvory,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            if (state.theaterSuggestions.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ObsidianBg)
+                                        .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp)),
+                                ) {
+                                    state.theaterSuggestions.forEachIndexed { idx, suggestion ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    theaterName = suggestion.name
+                                                    theaterPlaceId = suggestion.placeId
+                                                    theaterDetailError = null
+                                                    viewModel.clearTheaterSearch()
+                                                    scope.launch {
+                                                        loadingTheaterDetail = true
+                                                        viewModel.fetchTheaterDetails(suggestion.placeId, finishSession = true)
+                                                            .onSuccess { details ->
+                                                                selectedTheaterDetails = details
+                                                                if (details.name.isNotBlank()) {
+                                                                    theaterName = details.name
+                                                                }
+                                                            }
+                                                            .onFailure { err ->
+                                                                theaterDetailError = err.message ?: "Could not load live theater details."
+                                                            }
+                                                        loadingTheaterDetail = false
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.Top,
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Place,
+                                                contentDescription = null,
+                                                tint = SecondaryText,
+                                                modifier = Modifier.padding(top = 2.dp).size(15.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    suggestion.name,
+                                                    color = WarmIvory,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                                if (suggestion.secondaryText.isNotBlank()) {
+                                                    Text(
+                                                        suggestion.secondaryText,
+                                                        color = SecondaryText,
+                                                        fontSize = 11.5.sp,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (idx < state.theaterSuggestions.lastIndex) {
+                                            HorizontalDivider(color = HairlineBorder)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val activeError = theaterDetailError ?: state.theaterError
+                        if (!activeError.isNullOrBlank()) {
+                            Text(activeError, color = CinemaCrimson, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 
@@ -1305,6 +1550,8 @@ private fun LogFilmSheet(
                         tags = tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() },
                         tmdbId = tmdbId,
                         venue = venue,
+                        theaterName = if (venue == "theater") theaterName else "",
+                        theaterPlaceId = if (venue == "theater") theaterPlaceId else "",
                         rewatch = rewatch,
                         liked = liked,
                     )
@@ -1328,11 +1575,34 @@ private fun LogFilmSheet(
 @Composable
 private fun FilmDetailSheet(
     log: MovieLog,
+    viewModel: CelluloidViewModel,
+    hasGoogleMapsConfigured: Boolean,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val uriHandler = LocalUriHandler.current
+    var theaterDetails by remember(log.id, log.theaterPlaceId) { mutableStateOf<TheaterDetails?>(null) }
+    var loadingTheater by remember(log.id, log.theaterPlaceId) { mutableStateOf(false) }
+    var theaterError by remember(log.id, log.theaterPlaceId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(log.id, log.venue, log.theaterPlaceId, hasGoogleMapsConfigured) {
+        theaterDetails = null
+        theaterError = null
+        if (log.venue == "theater" && log.theaterPlaceId.isNotBlank() && hasGoogleMapsConfigured) {
+            loadingTheater = true
+            viewModel.fetchTheaterDetails(log.theaterPlaceId, finishSession = false)
+                .onSuccess { details -> theaterDetails = details }
+                .onFailure { err ->
+                    theaterError = err.message ?: "Could not load live theater details from Google Maps."
+                }
+            loadingTheater = false
+        } else {
+            loadingTheater = false
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1476,6 +1746,7 @@ private fun FilmDetailSheet(
                         color = SecondaryText,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StarRow(rating = log.rating, starSize = 16)
@@ -1484,6 +1755,67 @@ private fun FilmDetailSheet(
                     }
                 }
                 HorizontalDivider(color = HairlineBorder)
+
+                // Live Google Maps Theater Details (fetched on demand from Place ID)
+                if (log.venue == "theater" && (log.theaterName.isNotBlank() || log.theaterPlaceId.isNotBlank())) {
+                    Surface(
+                        color = CardSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Icon(
+                                    Icons.Default.Place,
+                                    contentDescription = null,
+                                    tint = SecondaryText,
+                                    modifier = Modifier.padding(top = 2.dp).size(16.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        theaterDetails?.name?.ifBlank { log.theaterName }
+                                            ?: log.theaterName.ifBlank { "Movie Theater" },
+                                        color = WarmIvory,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    if (loadingTheater) {
+                                        Text(
+                                            "Loading live theater address from Google Maps...",
+                                            color = SecondaryText,
+                                            fontSize = 12.sp,
+                                        )
+                                    } else {
+                                        theaterDetails?.formattedAddress?.takeIf { it.isNotBlank() }?.let { addr ->
+                                            Text(addr, color = SecondaryText, fontSize = 12.sp)
+                                        }
+                                        theaterError?.let { err ->
+                                            Text(err, color = CinemaCrimson, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            theaterDetails?.mapsUrl?.takeIf { it.isNotBlank() }?.let { mapsUrl ->
+                                OutlinedButton(
+                                    onClick = { runCatching { uriHandler.openUri(mapsUrl) } },
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = WarmIvory, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("View on Google Maps", color = WarmIvory, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (log.review.isNotBlank()) {
                     Text(
@@ -1549,17 +1881,21 @@ private fun SettingsSheet(
     initialGoal: Int,
     initialTmdbKey: String,
     hasServerTmdbKey: Boolean,
+    hasSavedGoogleMapsKey: Boolean,
+    hasServerGoogleMapsKey: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, Int, String) -> Unit,
+    onSave: (String, Int, String, String?, Boolean) -> Unit,
 ) {
     var serverUrl by remember { mutableStateOf(initialServerUrl) }
     var goalText by remember { mutableStateOf(initialGoal.toString()) }
     var tmdbKey by remember { mutableStateOf(initialTmdbKey) }
+    var googleMapsKey by remember { mutableStateOf("") }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = ElevatedSurface) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -1587,15 +1923,51 @@ private fun SettingsSheet(
                     Text(if (hasServerTmdbKey) "Active via server env var" else "Paste TMDB key")
                 },
                 singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )
+            OutlinedTextField(
+                value = googleMapsKey,
+                onValueChange = { googleMapsKey = it },
+                label = { Text("Google Maps API Key — Theater Search (optional)") },
+                placeholder = {
+                    Text(
+                        when {
+                            hasSavedGoogleMapsKey -> "Saved on server — paste to replace"
+                            hasServerGoogleMapsKey -> "Active via server GOOGLE_MAPS_API_KEY env var"
+                            else -> "Paste Google Maps Places API (New) key"
+                        }
+                    )
+                },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (hasSavedGoogleMapsKey) {
+                TextButton(
+                    onClick = {
+                        onSave(serverUrl, goalText.toIntOrNull() ?: 52, tmdbKey, null, true)
+                    },
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Text("Clear saved Google Maps API key", color = SecondaryText, fontSize = 12.sp)
+                }
+            }
             Text(
-                "Saved on your Celluloid server so both Web and Android share the exact same watch archive and TMDB configuration.",
+                "Saved on your Celluloid server so both Web and Android share the exact same watch archive, TMDB metadata, and server-side Google Maps theater lookup.",
                 color = SecondaryText,
                 fontSize = 12.sp,
             )
             Button(
-                onClick = { onSave(serverUrl, goalText.toIntOrNull() ?: 52, tmdbKey) },
+                onClick = {
+                    onSave(
+                        serverUrl,
+                        goalText.toIntOrNull() ?: 52,
+                        tmdbKey,
+                        googleMapsKey.trim().takeIf { it.isNotEmpty() },
+                        false,
+                    )
+                },
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = WarmIvory, contentColor = ObsidianBg),
                 modifier = Modifier.fillMaxWidth().height(48.dp),

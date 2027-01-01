@@ -29,6 +29,8 @@ db.exec(`
     tags_json TEXT NOT NULL DEFAULT '[]',
     tmdb_id INTEGER NOT NULL DEFAULT 0,
     venue TEXT NOT NULL DEFAULT '',
+    theater_name TEXT NOT NULL DEFAULT '',
+    theater_place_id TEXT NOT NULL DEFAULT '',
     rewatch INTEGER NOT NULL DEFAULT 0,
     liked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -52,6 +54,12 @@ const existingColumns = db
   .map((col) => col.name);
 if (!existingColumns.includes('venue')) {
   db.exec("ALTER TABLE movie_logs ADD COLUMN venue TEXT NOT NULL DEFAULT '';");
+}
+if (!existingColumns.includes('theater_name')) {
+  db.exec("ALTER TABLE movie_logs ADD COLUMN theater_name TEXT NOT NULL DEFAULT '';");
+}
+if (!existingColumns.includes('theater_place_id')) {
+  db.exec("ALTER TABLE movie_logs ADD COLUMN theater_place_id TEXT NOT NULL DEFAULT '';");
 }
 
 function getTodayIso() {
@@ -91,6 +99,12 @@ function sanitizeVenue(raw) {
   return '';
 }
 
+function sanitizePlaceId(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  return /^[A-Za-z0-9_-]{1,256}$/.test(trimmed) ? trimmed : '';
+}
+
 function sanitizeLogInput(input) {
   const title = String(input?.title ?? '').trim().slice(0, 200);
   if (!title) {
@@ -119,6 +133,15 @@ function sanitizeLogInput(input) {
   const rawTmdb = Number.parseInt(String(input?.tmdbId ?? 0), 10) || 0;
   const tmdbId = Math.max(0, Math.min(99999999, rawTmdb));
 
+  const rawTheaterName = String(input?.theaterName ?? '').trim().slice(0, 200);
+  const rawTheaterPlaceId = sanitizePlaceId(input?.theaterPlaceId);
+  let venue = sanitizeVenue(input?.venue);
+  if (!venue && (rawTheaterName || rawTheaterPlaceId)) {
+    venue = 'theater';
+  }
+  const theaterName = venue === 'theater' ? rawTheaterName : '';
+  const theaterPlaceId = venue === 'theater' ? rawTheaterPlaceId : '';
+
   return {
     title,
     releaseYear,
@@ -133,7 +156,9 @@ function sanitizeLogInput(input) {
     genres: sanitizeStringArray(input?.genres, 10, 40, false),
     tags: sanitizeStringArray(input?.tags, 15, 40, true),
     tmdbId,
-    venue: sanitizeVenue(input?.venue),
+    venue,
+    theaterName,
+    theaterPlaceId,
     rewatch: Boolean(input?.rewatch),
     liked: Boolean(input?.liked),
   };
@@ -153,6 +178,7 @@ function rowToLog(row) {
   } catch {
     tags = [];
   }
+  const venue = sanitizeVenue(row.venue);
   return {
     id: row.id,
     title: row.title,
@@ -168,7 +194,9 @@ function rowToLog(row) {
     genres: Array.isArray(genres) ? genres : [],
     tags: Array.isArray(tags) ? tags : [],
     tmdbId: row.tmdb_id,
-    venue: sanitizeVenue(row.venue),
+    venue,
+    theaterName: venue === 'theater' ? String(row.theater_name ?? '').trim() : '',
+    theaterPlaceId: venue === 'theater' ? sanitizePlaceId(row.theater_place_id) : '',
     rewatch: Boolean(row.rewatch),
     liked: Boolean(row.liked),
     createdAt: row.created_at,
@@ -187,15 +215,15 @@ const stmtInsert = db.prepare(`
   INSERT INTO movie_logs (
     id, title, release_year, watched_date, watched_year, rating, review,
     director, poster_url, backdrop_url, runtime_minutes, genres_json,
-    tags_json, tmdb_id, venue, rewatch, liked, created_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    tags_json, tmdb_id, venue, theater_name, theater_place_id, rewatch, liked, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const stmtUpdate = db.prepare(`
   UPDATE movie_logs SET
     title = ?, release_year = ?, watched_date = ?, watched_year = ?,
     rating = ?, review = ?, director = ?, poster_url = ?, backdrop_url = ?,
     runtime_minutes = ?, genres_json = ?, tags_json = ?, tmdb_id = ?,
-    venue = ?, rewatch = ?, liked = ?, updated_at = ?
+    venue = ?, theater_name = ?, theater_place_id = ?, rewatch = ?, liked = ?, updated_at = ?
   WHERE id = ?
 `);
 const stmtDelete = db.prepare('DELETE FROM movie_logs WHERE id = ?');
@@ -238,6 +266,8 @@ export function createMovieLog(input) {
     JSON.stringify(clean.tags),
     clean.tmdbId,
     clean.venue,
+    clean.theaterName,
+    clean.theaterPlaceId,
     clean.rewatch ? 1 : 0,
     clean.liked ? 1 : 0,
     now,
@@ -271,6 +301,8 @@ export function importMovieLogs(items) {
         JSON.stringify(clean.tags),
         clean.tmdbId,
         clean.venue,
+        clean.theaterName,
+        clean.theaterPlaceId,
         clean.rewatch ? 1 : 0,
         clean.liked ? 1 : 0,
         now,
@@ -306,6 +338,8 @@ export function updateMovieLog(id, input) {
     JSON.stringify(clean.tags),
     clean.tmdbId,
     clean.venue,
+    clean.theaterName,
+    clean.theaterPlaceId,
     clean.rewatch ? 1 : 0,
     clean.liked ? 1 : 0,
     now,
@@ -322,21 +356,39 @@ export function deleteMovieLog(id) {
 export function getSettings() {
   const goalRow = stmtGetSetting.get('annualGoal');
   const tmdbRow = stmtGetSetting.get('tmdbApiKey');
+  const mapsRow = stmtGetSetting.get('googleMapsApiKey');
   const annualGoal = goalRow ? Number.parseInt(goalRow.value, 10) : 52;
   const savedTmdbKey = tmdbRow ? String(tmdbRow.value) : '';
+  const hasSavedGoogleMapsKey = Boolean(mapsRow?.value?.trim());
+  const hasServerGoogleMapsKey = Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim());
   return {
     annualGoal: Number.isFinite(annualGoal) ? Math.max(0, Math.min(1000, annualGoal)) : 52,
     tmdbApiKey: savedTmdbKey,
     hasServerTmdbKey: Boolean(process.env.TMDB_API_KEY?.trim()),
+    hasGoogleMapsKey: hasSavedGoogleMapsKey || hasServerGoogleMapsKey,
+    hasSavedGoogleMapsKey,
+    hasServerGoogleMapsKey,
   };
 }
 
-export function saveSettings({ annualGoal, tmdbApiKey }) {
+export function saveSettings({
+  annualGoal,
+  tmdbApiKey,
+  googleMapsApiKey,
+  clearGoogleMapsApiKey,
+}) {
   const now = new Date().toISOString();
   const clampedGoal = Math.max(0, Math.min(1000, Number.parseInt(String(annualGoal ?? 52), 10) || 0));
   const cleanKey = String(tmdbApiKey ?? '').trim().slice(0, 300);
   stmtUpsertSetting.run('annualGoal', String(clampedGoal), now);
   stmtUpsertSetting.run('tmdbApiKey', cleanKey, now);
+
+  if (clearGoogleMapsApiKey === true) {
+    stmtUpsertSetting.run('googleMapsApiKey', '', now);
+  } else if (typeof googleMapsApiKey === 'string' && googleMapsApiKey.trim().length > 0) {
+    stmtUpsertSetting.run('googleMapsApiKey', googleMapsApiKey.trim().slice(0, 300), now);
+  }
+
   return getSettings();
 }
 
@@ -346,4 +398,10 @@ export function getEffectiveTmdbKey(headerKey = '') {
   const fromDb = stmtGetSetting.get('tmdbApiKey')?.value?.trim();
   if (fromDb) return fromDb;
   return (process.env.TMDB_API_KEY || '').trim();
+}
+
+export function getEffectiveGoogleMapsKey() {
+  const fromDb = stmtGetSetting.get('googleMapsApiKey')?.value?.trim();
+  if (fromDb) return fromDb;
+  return (process.env.GOOGLE_MAPS_API_KEY || '').trim();
 }

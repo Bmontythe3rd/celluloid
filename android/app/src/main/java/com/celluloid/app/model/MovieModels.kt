@@ -21,6 +21,8 @@ data class MovieLog(
     val tags: List<String> = emptyList(),
     val tmdbId: Int = 0,
     val venue: String = "",
+    val theaterName: String = "",
+    val theaterPlaceId: String = "",
     val rewatch: Boolean = false,
     val liked: Boolean = false,
     val createdAt: String = Instant.now().toString(),
@@ -41,6 +43,8 @@ data class MovieLogDraft(
     val tags: List<String> = emptyList(),
     val tmdbId: Int = 0,
     val venue: String = "",
+    val theaterName: String = "",
+    val theaterPlaceId: String = "",
     val rewatch: Boolean = false,
     val liked: Boolean = false,
 )
@@ -49,6 +53,23 @@ data class UserSettings(
     val annualGoal: Int = 52,
     val tmdbApiKey: String = "",
     val hasServerTmdbKey: Boolean = false,
+    val hasGoogleMapsKey: Boolean = false,
+    val hasSavedGoogleMapsKey: Boolean = false,
+    val hasServerGoogleMapsKey: Boolean = false,
+)
+
+data class TheaterSuggestion(
+    val placeId: String,
+    val name: String,
+    val secondaryText: String,
+    val fullText: String,
+)
+
+data class TheaterDetails(
+    val placeId: String,
+    val name: String,
+    val formattedAddress: String,
+    val mapsUrl: String,
 )
 
 data class SearchMovieResult(

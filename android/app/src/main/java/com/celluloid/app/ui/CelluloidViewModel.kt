@@ -9,6 +9,8 @@ import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
 import com.celluloid.app.model.SearchMovieResult
+import com.celluloid.app.model.TheaterDetails
+import com.celluloid.app.model.TheaterSuggestion
 import com.celluloid.app.model.UserSettings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.UUID
 
 enum class ViewLayout { GRID, JOURNAL }
 
@@ -36,6 +39,9 @@ data class CelluloidUiState(
     val onlyRewatches: Boolean = false,
     val catalogResults: List<SearchMovieResult> = emptyList(),
     val catalogSearching: Boolean = false,
+    val theaterSuggestions: List<TheaterSuggestion> = emptyList(),
+    val theaterSearching: Boolean = false,
+    val theaterError: String? = null,
     val errorMessage: String? = null,
     val statusMessage: String? = null,
 ) {
@@ -75,6 +81,7 @@ data class CelluloidUiState(
                 val matchQuery = q.isEmpty() ||
                     log.title.lowercase().contains(q) ||
                     log.director.lowercase().contains(q) ||
+                    log.theaterName.lowercase().contains(q) ||
                     log.review.lowercase().contains(q) ||
                     log.tags.any { it.lowercase().contains(q) }
                 matchMonth && matchVenue && matchFav && matchRewatch && matchQuery
@@ -86,6 +93,8 @@ class CelluloidViewModel(application: Application) : AndroidViewModel(applicatio
     private val prefs = application.getSharedPreferences("celluloid_prefs", Context.MODE_PRIVATE)
     private val api = CelluloidApiClient()
     private var searchJob: Job? = null
+    private var theaterSearchJob: Job? = null
+    private var theaterSessionToken: String? = null
 
     private val _uiState = MutableStateFlow(
         CelluloidUiState(serverUrl = prefs.getString("server_url", "") ?: "")
@@ -218,6 +227,75 @@ class CelluloidViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun searchTheaters(query: String) {
+        theaterSearchJob?.cancel()
+        val state = _uiState.value
+        val url = state.serverUrl
+        if (url.isBlank() || !state.settings.hasGoogleMapsKey || query.trim().length < 2) {
+            _uiState.update {
+                it.copy(
+                    theaterSuggestions = emptyList(),
+                    theaterSearching = false,
+                    theaterError = null,
+                )
+            }
+            return
+        }
+        val token = theaterSessionToken ?: UUID.randomUUID().toString().also {
+            theaterSessionToken = it
+        }
+        theaterSearchJob = viewModelScope.launch {
+            delay(280)
+            _uiState.update { it.copy(theaterSearching = true, theaterError = null) }
+            runCatching { api.autocompleteTheaters(url, query, token) }
+                .onSuccess { suggestions ->
+                    _uiState.update {
+                        it.copy(
+                            theaterSuggestions = suggestions,
+                            theaterSearching = false,
+                            theaterError = null,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            theaterSuggestions = emptyList(),
+                            theaterSearching = false,
+                            theaterError = err.message ?: "Google Maps theater lookup failed.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearTheaterSearch() {
+        theaterSearchJob?.cancel()
+        theaterSessionToken = null
+        _uiState.update {
+            it.copy(
+                theaterSuggestions = emptyList(),
+                theaterSearching = false,
+                theaterError = null,
+            )
+        }
+    }
+
+    suspend fun fetchTheaterDetails(placeId: String, finishSession: Boolean = false): Result<TheaterDetails> {
+        val url = _uiState.value.serverUrl
+        if (url.isBlank() || placeId.isBlank()) {
+            return Result.failure(IllegalStateException("Server URL or Place ID missing"))
+        }
+        val token = if (finishSession) {
+            val existing = theaterSessionToken
+            theaterSessionToken = null
+            existing
+        } else {
+            null
+        }
+        return runCatching { api.fetchTheaterDetails(url, placeId, token) }
+    }
+
     suspend fun enrichSelection(item: SearchMovieResult): SearchMovieResult {
         val url = _uiState.value.serverUrl
         if (url.isNotBlank() && item.source == "tmdb" && item.tmdbId > 0) {
@@ -277,7 +355,14 @@ class CelluloidViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun saveSettings(serverUrl: String, annualGoal: Int, tmdbApiKey: String, onDone: () -> Unit) {
+    fun saveSettings(
+        serverUrl: String,
+        annualGoal: Int,
+        tmdbApiKey: String,
+        googleMapsApiKey: String? = null,
+        clearGoogleMapsApiKey: Boolean = false,
+        onDone: () -> Unit,
+    ) {
         val normalized = api.normalizeBaseUrl(serverUrl)
         if (normalized.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Server URL cannot be empty.") }
@@ -286,7 +371,13 @@ class CelluloidViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             runCatching {
                 prefs.edit().putString("server_url", normalized).apply()
-                val updatedSettings = api.saveSettings(normalized, annualGoal, tmdbApiKey)
+                val updatedSettings = api.saveSettings(
+                    baseUrl = normalized,
+                    annualGoal = annualGoal,
+                    tmdbApiKey = tmdbApiKey,
+                    googleMapsApiKey = googleMapsApiKey,
+                    clearGoogleMapsApiKey = clearGoogleMapsApiKey,
+                )
                 val logs = api.fetchLogs(normalized)
                 Triple(normalized, updatedSettings, logs)
             }.onSuccess { (url, updatedSettings, logs) ->

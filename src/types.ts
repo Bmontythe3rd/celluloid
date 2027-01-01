@@ -16,6 +16,8 @@ export interface MovieLog {
   tags: string[];
   tmdbId: number;
   venue: WatchVenue;
+  theaterName: string;
+  theaterPlaceId: string;
   rewatch: boolean;
   liked: boolean;
   createdAt: string;
@@ -28,6 +30,23 @@ export interface UserSettings {
   annualGoal: number;
   tmdbApiKey: string;
   hasServerTmdbKey: boolean;
+  hasGoogleMapsKey: boolean;
+  hasSavedGoogleMapsKey: boolean;
+  hasServerGoogleMapsKey: boolean;
+}
+
+export interface TheaterSuggestion {
+  placeId: string;
+  name: string;
+  secondaryText: string;
+  fullText: string;
+}
+
+export interface TheaterDetails {
+  placeId: string;
+  name: string;
+  formattedAddress: string;
+  mapsUrl: string;
 }
 
 export interface SearchMovieResult {

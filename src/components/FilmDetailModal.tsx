@@ -1,23 +1,76 @@
-import { useState } from 'react';
-import { Calendar, Clock, Heart, Home, Pencil, RotateCcw, Ticket, Trash2, X } from 'lucide-react';
-import type { MovieLog } from '../types';
+import { useEffect, useState } from 'react';
+import {
+  Calendar,
+  Clock,
+  ExternalLink,
+  Heart,
+  Home,
+  Loader2,
+  MapPin,
+  Pencil,
+  RotateCcw,
+  Ticket,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { MovieLog, TheaterDetails } from '../types';
+import { fetchTheaterDetails } from '../services/movieService';
 import { formatLongDate, formatRatingNumber, formatRuntime } from '../utils/format';
 import { StarDisplay } from './StarRating';
 
 interface FilmDetailModalProps {
   log: MovieLog;
+  hasGoogleMapsConfigured: boolean;
   onClose: () => void;
   onEdit: (log: MovieLog) => void;
   onDelete: (log: MovieLog) => Promise<void>;
 }
 
-export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailModalProps) {
+export function FilmDetailModal({
+  log,
+  hasGoogleMapsConfigured,
+  onClose,
+  onEdit,
+  onDelete,
+}: FilmDetailModalProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
   const [backdropFailed, setBackdropFailed] = useState(false);
+  const [theaterDetails, setTheaterDetails] = useState<TheaterDetails | null>(null);
+  const [loadingTheater, setLoadingTheater] = useState(false);
+  const [theaterError, setTheaterError] = useState('');
 
   const hasBackdrop = Boolean(log.backdropUrl) && !backdropFailed;
+
+  useEffect(() => {
+    setTheaterDetails(null);
+    setTheaterError('');
+
+    if (log.venue !== 'theater' || !log.theaterPlaceId || !hasGoogleMapsConfigured) {
+      setLoadingTheater(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoadingTheater(true);
+    fetchTheaterDetails(log.theaterPlaceId, undefined, controller.signal)
+      .then((details) => {
+        setTheaterDetails(details);
+      })
+      .catch((err) => {
+        if ((err as Error).name !== 'AbortError') {
+          setTheaterError(
+            err instanceof Error ? err.message : 'Could not load live theater details from Google Maps.'
+          );
+        }
+      })
+      .finally(() => {
+        setLoadingTheater(false);
+      });
+
+    return () => controller.abort();
+  }, [hasGoogleMapsConfigured, log.theaterPlaceId, log.venue]);
 
   async function handleDelete() {
     setDeleting(true);
@@ -129,7 +182,7 @@ export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailMo
             {log.venue === 'theater' && (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text)' }}>
                 <Ticket size={13} />
-                Movie Theater
+                {log.theaterName ? `Movie Theater · ${log.theaterName}` : 'Movie Theater'}
               </span>
             )}
             {log.venue === 'home' && (
@@ -184,6 +237,47 @@ export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailMo
             </div>
           )}
         </div>
+
+        {/* Live Google Maps Theater Details (fetched on demand from Place ID) */}
+        {log.venue === 'theater' && (log.theaterPlaceId || log.theaterName) && (
+          <div className="detail-theater-bar">
+            <div className="detail-theater-main">
+              <MapPin size={14} style={{ flexShrink: 0, marginTop: 2, color: 'var(--silver)' }} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="detail-theater-name">
+                  {theaterDetails?.name || log.theaterName || 'Movie Theater'}
+                </div>
+                {loadingTheater && (
+                  <div className="detail-theater-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Loader2 size={12} />
+                    Loading live theater address from Google Maps...
+                  </div>
+                )}
+                {!loadingTheater && theaterDetails?.formattedAddress && (
+                  <div className="detail-theater-sub">{theaterDetails.formattedAddress}</div>
+                )}
+                {!loadingTheater && theaterError && (
+                  <div className="error-note" role="alert" style={{ marginTop: 4 }}>
+                    {theaterError}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {theaterDetails?.mapsUrl && (
+              <a
+                href={theaterDetails.mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn"
+                style={{ flexShrink: 0 }}
+              >
+                <ExternalLink size={13} />
+                View on Google Maps
+              </a>
+            )}
+          </div>
+        )}
 
         {/* Editorial Review Reading Area */}
         <div className="detail-review-section">

@@ -7,6 +7,7 @@ A quiet, distraction-free personal movie watch and review log sorted by year —
 - **Year-First Archive**: Switch between years (`All Years`, `2026`, `2025`, ...) with exact movie counts per year, annual watch goal progress, average rating, total watch time, favorites, rewatches, and an interactive 12-month cadence sparkbar.
 - **Poster Grid & Chronological Journal**: Toggle between a 2:3 film poster wall and a month-grouped review diary with half-star ratings (`0.5`–`5.0`), directors, tags, favorites, and rewatch indicators.
 - **Automatic Movie Metadata (TMDB + Keyless Fallback)**: Movie search auto-fills posters, release year, director, and runtime out of the box. Set `TMDB_API_KEY` on the server or paste a free TMDB API key / Read Access Token in **Settings** to use full TMDB credits and posters across both Web and Android.
+- **At Home & Movie Theater Tracking (with Google Maps)**: Track whether you watched each film at home or in a movie theater. When logging a theater screening, search for the exact cinema via Google Maps Places API (New) (stores only the Google Place ID and fetches live address & "View on Google Maps" links on demand).
 - **Letterboxd CSV Import & Portable Export**: Import your existing Letterboxd `diary.csv` or `watched.csv` in a single transaction, or export your entire archive to CSV or JSON anytime.
 - **Private & Self-Hosted**: Zero accounts, zero cloud dependencies — all logs live in a single SQLite file (`data/celluloid.db`) on your machine.
 
@@ -15,7 +16,7 @@ A quiet, distraction-free personal movie watch and review log sorted by year —
 ```text
 .
 ├── db.js               # Local SQLite persistence layer (Node.js 22 built-in node:sqlite)
-├── server.js           # Express server (REST API, TMDB/catalog search proxy, SPA)
+├── server.js           # Express server (REST API, TMDB & Google Places proxy, SPA)
 ├── src/                # React + TypeScript sleek minimal dark web UI
 ├── Dockerfile          # Multi-stage Node 22 container image
 ├── docker-compose.yml  # One-command self-hosting with persistent ./data volume
@@ -54,6 +55,7 @@ Optional environment variables:
 - `PORT` — HTTP port (default `8080`)
 - `DATA_DIR` / `CELLULOID_DB_PATH` — directory or exact path for `celluloid.db` (default `./data/celluloid.db`)
 - `TMDB_API_KEY` — optional TMDB API key or v4 Read Access Token (can also be configured in the Settings UI)
+- `GOOGLE_MAPS_API_KEY` — optional server-side Google Maps API key with **Places API (New)** enabled for movie theater lookup and live theater details (can also be configured in the Settings UI; never sent to browsers)
 
 ## Native Android App
 

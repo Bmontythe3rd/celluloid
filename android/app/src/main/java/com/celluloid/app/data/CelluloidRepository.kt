@@ -4,6 +4,8 @@ import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
 import com.celluloid.app.model.SearchMovieResult
+import com.celluloid.app.model.TheaterDetails
+import com.celluloid.app.model.TheaterSuggestion
 import com.celluloid.app.model.UserSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,26 +67,29 @@ class CelluloidApiClient {
     suspend fun fetchSettings(baseUrl: String): UserSettings = withContext(Dispatchers.IO) {
         val normalized = normalizeBaseUrl(baseUrl)
         val json = requestJson("GET", "$normalized/api/settings")
-        UserSettings(
-            annualGoal = json.optInt("annualGoal", 52),
-            tmdbApiKey = json.optString("tmdbApiKey", ""),
-            hasServerTmdbKey = json.optBoolean("hasServerTmdbKey", false),
-        )
+        parseSettings(json)
     }
 
-    suspend fun saveSettings(baseUrl: String, annualGoal: Int, tmdbApiKey: String): UserSettings =
+    suspend fun saveSettings(
+        baseUrl: String,
+        annualGoal: Int,
+        tmdbApiKey: String,
+        googleMapsApiKey: String? = null,
+        clearGoogleMapsApiKey: Boolean = false,
+    ): UserSettings =
         withContext(Dispatchers.IO) {
             val normalized = normalizeBaseUrl(baseUrl)
             val body = JSONObject().apply {
                 put("annualGoal", annualGoal.coerceIn(0, 1000))
                 put("tmdbApiKey", tmdbApiKey.trim().take(300))
+                if (clearGoogleMapsApiKey) {
+                    put("clearGoogleMapsApiKey", true)
+                } else if (!googleMapsApiKey.isNullOrBlank()) {
+                    put("googleMapsApiKey", googleMapsApiKey.trim().take(300))
+                }
             }
             val json = requestJson("PUT", "$normalized/api/settings", body)
-            UserSettings(
-                annualGoal = json.optInt("annualGoal", 52),
-                tmdbApiKey = json.optString("tmdbApiKey", ""),
-                hasServerTmdbKey = json.optBoolean("hasServerTmdbKey", false),
-            )
+            parseSettings(json)
         }
 
     suspend fun searchMovies(baseUrl: String, query: String): List<SearchMovieResult> =
@@ -110,6 +115,68 @@ class CelluloidApiClient {
             }.getOrNull()
         }
 
+    suspend fun autocompleteTheaters(
+        baseUrl: String,
+        input: String,
+        sessionToken: String? = null,
+    ): List<TheaterSuggestion> = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val body = JSONObject().apply {
+            put("input", input.trim())
+            if (!sessionToken.isNullOrBlank()) {
+                put("sessionToken", sessionToken.trim())
+            }
+        }
+        val json = requestJson("POST", "$normalized/api/theaters/autocomplete", body)
+        val arr = json.optJSONArray("suggestions") ?: JSONArray()
+        val list = mutableListOf<TheaterSuggestion>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val placeId = obj.optString("placeId", "")
+            if (placeId.isNotBlank()) {
+                list.add(
+                    TheaterSuggestion(
+                        placeId = placeId,
+                        name = obj.optString("name", ""),
+                        secondaryText = obj.optString("secondaryText", ""),
+                        fullText = obj.optString("fullText", ""),
+                    )
+                )
+            }
+        }
+        list
+    }
+
+    suspend fun fetchTheaterDetails(
+        baseUrl: String,
+        placeId: String,
+        sessionToken: String? = null,
+    ): TheaterDetails = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val encodedPlaceId = URLEncoder.encode(placeId.trim(), "UTF-8")
+        val qs = if (!sessionToken.isNullOrBlank()) {
+            "?sessionToken=${URLEncoder.encode(sessionToken.trim(), "UTF-8")}"
+        } else {
+            ""
+        }
+        val json = requestJson("GET", "$normalized/api/theaters/$encodedPlaceId$qs")
+        TheaterDetails(
+            placeId = json.optString("placeId", placeId),
+            name = json.optString("name", ""),
+            formattedAddress = json.optString("formattedAddress", ""),
+            mapsUrl = json.optString("mapsUrl", ""),
+        )
+    }
+
+    private fun parseSettings(json: JSONObject): UserSettings = UserSettings(
+        annualGoal = json.optInt("annualGoal", 52),
+        tmdbApiKey = json.optString("tmdbApiKey", ""),
+        hasServerTmdbKey = json.optBoolean("hasServerTmdbKey", false),
+        hasGoogleMapsKey = json.optBoolean("hasGoogleMapsKey", false),
+        hasSavedGoogleMapsKey = json.optBoolean("hasSavedGoogleMapsKey", false),
+        hasServerGoogleMapsKey = json.optBoolean("hasServerGoogleMapsKey", false),
+    )
+
     private fun draftToJson(draft: MovieLogDraft): JSONObject {
         val watchedDate = Formatters.normalizeDate(draft.watchedDate)
         return JSONObject().apply {
@@ -127,6 +194,8 @@ class CelluloidApiClient {
             put("tags", JSONArray(draft.tags))
             put("tmdbId", draft.tmdbId.coerceAtLeast(0))
             put("venue", draft.venue)
+            put("theaterName", if (draft.venue == "theater") draft.theaterName.trim().take(200) else "")
+            put("theaterPlaceId", if (draft.venue == "theater") draft.theaterPlaceId.trim().take(256) else "")
             put("rewatch", draft.rewatch)
             put("liked", draft.liked)
         }
@@ -148,6 +217,8 @@ class CelluloidApiClient {
         tags = parseStringList(obj.optJSONArray("tags")),
         tmdbId = obj.optInt("tmdbId", 0),
         venue = obj.optString("venue", ""),
+        theaterName = obj.optString("theaterName", ""),
+        theaterPlaceId = obj.optString("theaterPlaceId", ""),
         rewatch = obj.optBoolean("rewatch", false),
         liked = obj.optBoolean("liked", false),
         createdAt = obj.optString("createdAt", ""),

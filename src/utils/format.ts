@@ -104,6 +104,12 @@ export function sanitizeVenue(raw: string | undefined | null): WatchVenue {
   return '';
 }
 
+export function sanitizePlaceId(raw: string | undefined | null): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  return /^[A-Za-z0-9_-]{1,256}$/.test(trimmed) ? trimmed : '';
+}
+
 export function sanitizeMovieDraft(draft: MovieLogDraft): MovieLogDraft {
   const rawWatched = draft.watchedDate.trim();
   const dateMatch = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(rawWatched);
@@ -141,6 +147,15 @@ export function sanitizeMovieDraft(draft: MovieLogDraft): MovieLogDraft {
     )
   ).slice(0, 15);
 
+  const rawTheaterName = String(draft.theaterName ?? '').trim().slice(0, 200);
+  const rawTheaterPlaceId = sanitizePlaceId(draft.theaterPlaceId);
+  let venue = sanitizeVenue(draft.venue);
+  if (!venue && (rawTheaterName || rawTheaterPlaceId)) {
+    venue = 'theater';
+  }
+  const theaterName = venue === 'theater' ? rawTheaterName : '';
+  const theaterPlaceId = venue === 'theater' ? rawTheaterPlaceId : '';
+
   return {
     title: draft.title.trim().slice(0, 200),
     releaseYear,
@@ -155,7 +170,9 @@ export function sanitizeMovieDraft(draft: MovieLogDraft): MovieLogDraft {
     genres,
     tags,
     tmdbId,
-    venue: sanitizeVenue(draft.venue),
+    venue,
+    theaterName,
+    theaterPlaceId,
     rewatch: Boolean(draft.rewatch),
     liked: Boolean(draft.liked),
   };
@@ -177,6 +194,8 @@ export function exportLogsToCsv(logs: MovieLog[]): string {
     'Release Year',
     'Director',
     'Venue',
+    'Theater',
+    'Theater Place ID',
     'Rating',
     'Liked',
     'Rewatch',
@@ -193,6 +212,8 @@ export function exportLogsToCsv(logs: MovieLog[]): string {
       l.releaseYear || '',
       l.director,
       l.venue === 'theater' ? 'Movie Theater' : l.venue === 'home' ? 'Home' : '',
+      l.theaterName || '',
+      l.theaterPlaceId || '',
       l.rating || '',
       l.liked ? 'Yes' : 'No',
       l.rewatch ? 'Yes' : 'No',
@@ -275,6 +296,8 @@ export function parseLetterboxdCsv(csvText: string): MovieLogDraft[] {
   const directorIdx = idx(['director']);
   const likedIdx = idx(['liked']);
   const venueIdx = idx(['venue', 'location', 'where watched']);
+  const theaterIdx = idx(['theater', 'cinema', 'movie theater']);
+  const theaterPlaceIdIdx = idx(['theater place id', 'place id']);
 
   if (titleIdx === -1) return [];
 
@@ -303,6 +326,9 @@ export function parseLetterboxdCsv(csvText: string): MovieLogDraft[] {
           .filter(Boolean)
       : [];
     const rawVenue = venueIdx !== -1 ? (r[venueIdx] ?? '').trim() : '';
+    const rawTheaterName = theaterIdx !== -1 ? (r[theaterIdx] ?? '').trim() : '';
+    const rawTheaterPlaceId =
+      theaterPlaceIdIdx !== -1 ? (r[theaterPlaceIdIdx] ?? '').trim() : '';
 
     drafts.push(
       sanitizeMovieDraft({
@@ -320,6 +346,8 @@ export function parseLetterboxdCsv(csvText: string): MovieLogDraft[] {
         tags,
         tmdbId: 0,
         venue: sanitizeVenue(rawVenue),
+        theaterName: rawTheaterName,
+        theaterPlaceId: rawTheaterPlaceId,
         rewatch: rewatchStr === 'yes' || rewatchStr === 'true' || rewatchStr === '1',
         liked: likedStr === 'yes' || likedStr === 'true' || likedStr === '1',
       })

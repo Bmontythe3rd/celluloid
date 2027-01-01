@@ -44,6 +44,9 @@ export default function App() {
     annualGoal: 52,
     tmdbApiKey: '',
     hasServerTmdbKey: false,
+    hasGoogleMapsKey: false,
+    hasSavedGoogleMapsKey: false,
+    hasServerGoogleMapsKey: false,
   });
   const [dataError, setDataError] = useState('');
 
@@ -170,6 +173,7 @@ export default function App() {
       return (
         item.title.toLowerCase().includes(q) ||
         item.director.toLowerCase().includes(q) ||
+        item.theaterName.toLowerCase().includes(q) ||
         item.review.toLowerCase().includes(q) ||
         item.tags.some((t) => t.toLowerCase().includes(q)) ||
         String(item.releaseYear).includes(q)
@@ -234,7 +238,12 @@ export default function App() {
     setLogs((prev) => prev.filter((l) => l.id !== log.id));
   }
 
-  async function handleSaveSettings(next: { annualGoal: number; tmdbApiKey: string }) {
+  async function handleSaveSettings(next: {
+    annualGoal: number;
+    tmdbApiKey: string;
+    googleMapsApiKey?: string;
+    clearGoogleMapsApiKey?: boolean;
+  }) {
     const updated = await saveSettings(next);
     setSettings(updated);
   }
@@ -250,6 +259,7 @@ export default function App() {
     ? Math.min(100, Math.round((stats.total / settings.annualGoal) * 100))
     : 0;
   const hasTmdbConfigured = Boolean(settings.tmdbApiKey.trim() || settings.hasServerTmdbKey);
+  const hasGoogleMapsConfigured = Boolean(settings.hasGoogleMapsKey);
 
   return (
     <>
@@ -443,7 +453,7 @@ export default function App() {
               <input
                 id="archive-search"
                 type="text"
-                placeholder="Filter by title, director, tag, or review..."
+                placeholder="Filter by title, director, theater, tag, or review..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -594,7 +604,16 @@ export default function App() {
                             <span className="journal-release mono">{log.releaseYear}</span>
                           )}
                         </div>
-                        {log.director && <div className="journal-director">{log.director}</div>}
+                        {(log.director || (log.venue === 'theater' && log.theaterName)) && (
+                          <div className="journal-director">
+                            {[
+                              log.director,
+                              log.venue === 'theater' && log.theaterName ? log.theaterName : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        )}
                         {log.review && <p className="journal-review-excerpt">{log.review}</p>}
                         {log.tags.length > 0 && (
                           <div className="journal-tags">
@@ -611,7 +630,7 @@ export default function App() {
                         <StarDisplay rating={log.rating} size={13} />
                         <div className="journal-flags">
                           {log.venue === 'theater' && (
-                            <Ticket size={13} aria-label="Movie Theater" />
+                            <Ticket size={13} aria-label={log.theaterName || 'Movie Theater'} />
                           )}
                           {log.venue === 'home' && <Home size={13} aria-label="At Home" />}
                           {log.liked && (
@@ -632,6 +651,7 @@ export default function App() {
           <LogMovieModal
             existingLog={editingLog}
             hasTmdbConfigured={hasTmdbConfigured}
+            hasGoogleMapsConfigured={hasGoogleMapsConfigured}
             onClose={() => {
               setLogModalOpen(false);
               setEditingLog(null);
@@ -643,6 +663,7 @@ export default function App() {
         {activeLog && (
           <FilmDetailModal
             log={activeLog}
+            hasGoogleMapsConfigured={hasGoogleMapsConfigured}
             onClose={() => setActiveLog(null)}
             onEdit={(logToEdit) => {
               setEditingLog(logToEdit);

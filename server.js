@@ -5,6 +5,7 @@ import {
   createMovieLog,
   deleteMovieLog,
   getDatabasePath,
+  getEffectiveGoogleMapsKey,
   getEffectiveTmdbKey,
   getSettings,
   importMovieLogs,
@@ -14,6 +15,12 @@ import {
 } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+try {
+  process.loadEnvFile?.(path.join(__dirname, '.env'));
+} catch (err) {
+  if (err?.code !== 'ENOENT') throw err;
+}
+
 const app = express();
 
 app.disable('x-powered-by');
@@ -22,6 +29,10 @@ app.use(express.json({ limit: '5mb' }));
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w780';
 const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
+
+const GOOGLE_PLACES_BASE = 'https://places.googleapis.com/v1';
+const GOOGLE_MAPS_SOLUTION_ID = 'gmp_git_agentskills_v1';
+const PLACE_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
 
 function getTmdbAuth(key) {
   const trimmed = typeof key === 'string' ? key.trim() : '';
@@ -150,7 +161,7 @@ app.delete('/api/logs/:id', (req, res) => {
   res.json({ deleted: true });
 });
 
-// Personal settings (annual goal & optional TMDB key)
+// Personal settings (annual goal, optional TMDB key, optional server-side Google Maps key)
 app.get('/api/settings', (_req, res) => {
   res.json(getSettings());
 });
@@ -159,8 +170,148 @@ app.put('/api/settings', (req, res) => {
   const updated = saveSettings({
     annualGoal: req.body?.annualGoal,
     tmdbApiKey: req.body?.tmdbApiKey,
+    googleMapsApiKey: req.body?.googleMapsApiKey,
+    clearGoogleMapsApiKey: Boolean(req.body?.clearGoogleMapsApiKey),
   });
   res.json(updated);
+});
+
+async function extractGooglePlacesError(resp) {
+  const raw = await resp.text().catch(() => '');
+  try {
+    const parsed = JSON.parse(raw);
+    const msg = parsed?.error?.message;
+    const status = parsed?.error?.status;
+    if (msg) {
+      return status ? `${status}: ${msg}` : msg;
+    }
+  } catch {
+    // fall through to plain text
+  }
+  return raw ? `Google Maps Places API (${resp.status}): ${raw.slice(0, 240)}` : `Google Maps Places API returned HTTP ${resp.status}`;
+}
+
+// Movie theater autocomplete via Google Maps Places API (New)
+app.post('/api/theaters/autocomplete', async (req, res) => {
+  const input = typeof req.body?.input === 'string' ? req.body.input.trim() : '';
+  if (input.length < 2) {
+    return res.json({ suggestions: [] });
+  }
+  if (input.length > 200) {
+    return res.status(400).json({ error: 'Theater search query is too long' });
+  }
+
+  const apiKey = getEffectiveGoogleMapsKey();
+  if (!apiKey) {
+    return res.status(400).json({
+      error: 'Google Maps API key is not configured. Add a server-side key in Settings or set GOOGLE_MAPS_API_KEY.',
+    });
+  }
+
+  const sessionToken =
+    typeof req.body?.sessionToken === 'string' ? req.body.sessionToken.trim().slice(0, 128) : '';
+
+  const body = {
+    input,
+    includedPrimaryTypes: ['movie_theater'],
+    ...(sessionToken ? { sessionToken } : {}),
+  };
+
+  try {
+    const resp = await fetch(`${GOOGLE_PLACES_BASE}/places:autocomplete`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-Maps-Solution-ID': GOOGLE_MAPS_SOLUTION_ID,
+        'X-Goog-FieldMask':
+          'suggestions.placePrediction.placeId,suggestions.placePrediction.text.text,suggestions.placePrediction.structuredFormat.mainText.text,suggestions.placePrediction.structuredFormat.secondaryText.text',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!resp.ok) {
+      const errorMessage = await extractGooglePlacesError(resp);
+      const status = resp.status >= 400 && resp.status < 500 ? resp.status : 502;
+      return res.status(status).json({ error: errorMessage });
+    }
+
+    const data = await resp.json();
+    const suggestions = (Array.isArray(data?.suggestions) ? data.suggestions : [])
+      .map((item) => item?.placePrediction)
+      .filter((pred) => pred && typeof pred.placeId === 'string' && PLACE_ID_RE.test(pred.placeId))
+      .slice(0, 8)
+      .map((pred) => {
+        const fullText = String(pred.text?.text ?? '').trim();
+        const mainText = String(pred.structuredFormat?.mainText?.text ?? '').trim() || fullText;
+        const secondaryText = String(pred.structuredFormat?.secondaryText?.text ?? '').trim();
+        return {
+          placeId: pred.placeId,
+          name: mainText,
+          secondaryText,
+          fullText: fullText || [mainText, secondaryText].filter(Boolean).join(', '),
+        };
+      });
+
+    return res.json({ suggestions });
+  } catch (err) {
+    return res.status(502).json({
+      error: err instanceof Error ? err.message : 'Google Maps theater search failed',
+    });
+  }
+});
+
+// Live movie theater details via Google Maps Places API (New) — never cached in SQLite
+app.get('/api/theaters/:placeId', async (req, res) => {
+  const placeId = String(req.params.placeId ?? '').trim();
+  if (!PLACE_ID_RE.test(placeId)) {
+    return res.status(400).json({ error: 'Invalid Google Place ID' });
+  }
+
+  const apiKey = getEffectiveGoogleMapsKey();
+  if (!apiKey) {
+    return res.status(400).json({
+      error: 'Google Maps API key is not configured. Add a server-side key in Settings or set GOOGLE_MAPS_API_KEY.',
+    });
+  }
+
+  const sessionToken =
+    typeof req.query.sessionToken === 'string' ? req.query.sessionToken.trim().slice(0, 128) : '';
+  const url = new URL(`${GOOGLE_PLACES_BASE}/places/${encodeURIComponent(placeId)}`);
+  if (sessionToken) {
+    url.searchParams.set('sessionToken', sessionToken);
+  }
+
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-Maps-Solution-ID': GOOGLE_MAPS_SOLUTION_ID,
+        'X-Goog-FieldMask': 'id,displayName,formattedAddress,googleMapsLinks.placeUri',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!resp.ok) {
+      const errorMessage = await extractGooglePlacesError(resp);
+      const status = resp.status >= 400 && resp.status < 500 ? resp.status : 502;
+      return res.status(status).json({ error: errorMessage });
+    }
+
+    const data = await resp.json();
+    return res.json({
+      placeId: String(data?.id ?? placeId),
+      name: String(data?.displayName?.text ?? '').trim(),
+      formattedAddress: String(data?.formattedAddress ?? '').trim(),
+      mapsUrl: String(data?.googleMapsLinks?.placeUri ?? '').trim(),
+    });
+  } catch (err) {
+    return res.status(502).json({
+      error: err instanceof Error ? err.message : 'Failed to load theater details from Google Maps',
+    });
+  }
 });
 
 // Movie catalog search (TMDB if configured, otherwise built-in keyless catalog)

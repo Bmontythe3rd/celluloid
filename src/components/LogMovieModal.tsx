@@ -2,24 +2,39 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   Film,
   Heart,
   Home,
   Loader2,
+  MapPin,
   PenLine,
   RotateCcw,
   Search,
   Ticket,
   X,
 } from 'lucide-react';
-import type { MovieLog, MovieLogDraft, SearchMovieResult, WatchVenue } from '../types';
-import { fetchTmdbDetails, searchMoviesCatalog } from '../services/movieService';
+import type {
+  MovieLog,
+  MovieLogDraft,
+  SearchMovieResult,
+  TheaterDetails,
+  TheaterSuggestion,
+  WatchVenue,
+} from '../types';
+import {
+  autocompleteTheaters,
+  fetchTheaterDetails,
+  fetchTmdbDetails,
+  searchMoviesCatalog,
+} from '../services/movieService';
 import { extractWatchedYear, getTodayIso } from '../utils/format';
 import { StarRatingInput } from './StarRating';
 
 interface LogMovieModalProps {
   existingLog?: MovieLog | null;
   hasTmdbConfigured: boolean;
+  hasGoogleMapsConfigured: boolean;
   onClose: () => void;
   onSave: (draft: MovieLogDraft) => Promise<void>;
 }
@@ -41,6 +56,8 @@ const EMPTY_DRAFT = (): MovieLogDraft => {
     tags: [],
     tmdbId: 0,
     venue: '',
+    theaterName: '',
+    theaterPlaceId: '',
     rewatch: false,
     liked: false,
   };
@@ -49,6 +66,7 @@ const EMPTY_DRAFT = (): MovieLogDraft => {
 export function LogMovieModal({
   existingLog,
   hasTmdbConfigured,
+  hasGoogleMapsConfigured,
   onClose,
   onSave,
 }: LogMovieModalProps) {
@@ -78,6 +96,8 @@ export function LogMovieModal({
           tags: existingLog.tags,
           tmdbId: existingLog.tmdbId,
           venue: existingLog.venue ?? '',
+          theaterName: existingLog.theaterName ?? '',
+          theaterPlaceId: existingLog.theaterPlaceId ?? '',
           rewatch: existingLog.rewatch,
           liked: existingLog.liked,
         }
@@ -91,8 +111,43 @@ export function LogMovieModal({
   const [errorMsg, setErrorMsg] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Google Maps Places API (New) theater search state (session-scoped; address never persisted)
+  const [theaterSuggestions, setTheaterSuggestions] = useState<TheaterSuggestion[]>([]);
+  const [theaterSearching, setTheaterSearching] = useState(false);
+  const [theaterError, setTheaterError] = useState('');
+  const [selectedTheaterDetails, setSelectedTheaterDetails] = useState<TheaterDetails | null>(null);
+  const [loadingTheaterDetail, setLoadingTheaterDetail] = useState(false);
+  const sessionTokenRef = useRef<string | null>(null);
+
   function toggleVenue(target: WatchVenue) {
-    setDraft((prev) => ({ ...prev, venue: prev.venue === target ? '' : target }));
+    setDraft((prev) => {
+      const nextVenue: WatchVenue = prev.venue === target ? '' : target;
+      if (nextVenue !== 'theater') {
+        sessionTokenRef.current = null;
+        setTheaterSuggestions([]);
+        setTheaterError('');
+        setSelectedTheaterDetails(null);
+        return {
+          ...prev,
+          venue: nextVenue,
+          theaterName: '',
+          theaterPlaceId: '',
+        };
+      }
+      return { ...prev, venue: nextVenue };
+    });
+  }
+
+  function clearSelectedTheater() {
+    sessionTokenRef.current = null;
+    setSelectedTheaterDetails(null);
+    setTheaterSuggestions([]);
+    setTheaterError('');
+    setDraft((prev) => ({
+      ...prev,
+      theaterName: '',
+      theaterPlaceId: '',
+    }));
   }
 
   useEffect(() => {
@@ -100,6 +155,125 @@ export function LogMovieModal({
       searchInputRef.current?.focus();
     }
   }, [step]);
+
+  // Load live address preview if editing a log that already has a Google Place ID
+  useEffect(() => {
+    if (
+      step !== 'details' ||
+      draft.venue !== 'theater' ||
+      !draft.theaterPlaceId ||
+      !hasGoogleMapsConfigured ||
+      selectedTheaterDetails?.placeId === draft.theaterPlaceId
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoadingTheaterDetail(true);
+    setTheaterError('');
+    fetchTheaterDetails(draft.theaterPlaceId, undefined, controller.signal)
+      .then((details) => {
+        setSelectedTheaterDetails(details);
+      })
+      .catch((err) => {
+        if ((err as Error).name !== 'AbortError') {
+          setTheaterError(
+            err instanceof Error ? err.message : 'Could not load live theater details from Google Maps.'
+          );
+        }
+      })
+      .finally(() => {
+        setLoadingTheaterDetail(false);
+      });
+
+    return () => controller.abort();
+  }, [draft.theaterPlaceId, draft.venue, hasGoogleMapsConfigured, selectedTheaterDetails?.placeId, step]);
+
+  // Debounced Google Maps Places Autocomplete (New) for movie theaters
+  useEffect(() => {
+    if (
+      step !== 'details' ||
+      draft.venue !== 'theater' ||
+      draft.theaterPlaceId ||
+      !hasGoogleMapsConfigured
+    ) {
+      setTheaterSuggestions([]);
+      setTheaterSearching(false);
+      return;
+    }
+
+    const trimmed = draft.theaterName.trim();
+    if (trimmed.length < 2) {
+      setTheaterSuggestions([]);
+      setTheaterError('');
+      setTheaterSearching(false);
+      return;
+    }
+
+    if (!sessionTokenRef.current) {
+      sessionTokenRef.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    }
+    const token = sessionTokenRef.current;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setTheaterSearching(true);
+      setTheaterError('');
+      try {
+        const suggestions = await autocompleteTheaters(trimmed, token, controller.signal);
+        setTheaterSuggestions(suggestions);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setTheaterSuggestions([]);
+          setTheaterError(
+            err instanceof Error ? err.message : 'Google Maps theater lookup failed.'
+          );
+        }
+      } finally {
+        setTheaterSearching(false);
+      }
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [draft.theaterName, draft.theaterPlaceId, draft.venue, hasGoogleMapsConfigured, step]);
+
+  async function handleSelectTheaterSuggestion(suggestion: TheaterSuggestion) {
+    const token = sessionTokenRef.current ?? undefined;
+    sessionTokenRef.current = null;
+    setTheaterSuggestions([]);
+    setTheaterError('');
+    setDraft((prev) => ({
+      ...prev,
+      venue: 'theater',
+      theaterName: suggestion.name,
+      theaterPlaceId: suggestion.placeId,
+    }));
+
+    setLoadingTheaterDetail(true);
+    try {
+      const details = await fetchTheaterDetails(suggestion.placeId, token);
+      setSelectedTheaterDetails(details);
+      if (details.name) {
+        setDraft((prev) => ({
+          ...prev,
+          theaterName: details.name,
+          theaterPlaceId: details.placeId || suggestion.placeId,
+        }));
+      }
+    } catch (err) {
+      setTheaterError(
+        err instanceof Error ? err.message : 'Could not fetch live theater details from Google Maps.'
+      );
+    } finally {
+      setLoadingTheaterDetail(false);
+    }
+  }
 
   useEffect(() => {
     if (step !== 'search') return;
@@ -423,6 +597,141 @@ export function LogMovieModal({
                   </button>
                 </div>
               </div>
+
+              {draft.venue === 'theater' && (
+                <div className="field">
+                  <label htmlFor="log-theater-search" className="field-label">
+                    Movie Theater {hasGoogleMapsConfigured ? '(Google Maps Lookup)' : '(optional)'}
+                  </label>
+                  <div className="theater-picker">
+                    {draft.theaterPlaceId ? (
+                      <div className="theater-selected-card">
+                        <div className="theater-selected-info">
+                          <MapPin
+                            size={15}
+                            style={{ flexShrink: 0, marginTop: 2, color: 'var(--text)' }}
+                          />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="theater-suggestion-name">
+                              {selectedTheaterDetails?.name || draft.theaterName || 'Selected Theater'}
+                            </div>
+                            {loadingTheaterDetail && (
+                              <div
+                                className="theater-suggestion-sub"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                              >
+                                <Loader2 size={11} />
+                                Loading live address from Google Maps...
+                              </div>
+                            )}
+                            {!loadingTheaterDetail && selectedTheaterDetails?.formattedAddress && (
+                              <div className="theater-suggestion-sub">
+                                {selectedTheaterDetails.formattedAddress}
+                              </div>
+                            )}
+                            {!loadingTheaterDetail && selectedTheaterDetails?.mapsUrl && (
+                              <a
+                                href={selectedTheaterDetails.mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-btn"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  marginTop: 5,
+                                  textTransform: 'none',
+                                  letterSpacing: 0,
+                                }}
+                              >
+                                <ExternalLink size={11} />
+                                View on Google Maps
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon"
+                          onClick={clearSelectedTheater}
+                          aria-label="Clear selected theater"
+                          title="Change theater"
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="theater-input-wrap">
+                          <MapPin size={15} />
+                          <input
+                            id="log-theater-search"
+                            type="text"
+                            maxLength={200}
+                            value={draft.theaterName}
+                            onChange={(e) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                theaterName: e.target.value,
+                                theaterPlaceId: '',
+                              }))
+                            }
+                            placeholder={
+                              hasGoogleMapsConfigured
+                                ? 'Search Google Maps — e.g. AMC Lincoln Square, Alamo Drafthouse...'
+                                : 'Type theater name (or add Google Maps API key in Settings for live lookup)'
+                            }
+                          />
+                          {theaterSearching && <Loader2 size={14} />}
+                        </div>
+
+                        {theaterSuggestions.length > 0 && (
+                          <div
+                            className="theater-suggestions"
+                            role="listbox"
+                            aria-label="Google Maps theater suggestions"
+                          >
+                            {theaterSuggestions.map((s) => (
+                              <button
+                                key={s.placeId}
+                                type="button"
+                                role="option"
+                                className="theater-suggestion-item"
+                                onClick={() => handleSelectTheaterSuggestion(s)}
+                              >
+                                <MapPin
+                                  size={14}
+                                  style={{ flexShrink: 0, marginTop: 2, color: 'var(--silver)' }}
+                                />
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div className="theater-suggestion-name">{s.name}</div>
+                                  {s.secondaryText && (
+                                    <div className="theater-suggestion-sub">{s.secondaryText}</div>
+                                  )}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {theaterError && (
+                      <div className="error-note" role="alert">
+                        {theaterError}
+                      </div>
+                    )}
+
+                    {!draft.theaterPlaceId && (
+                      <span className="field-help">
+                        {hasGoogleMapsConfigured
+                          ? 'Pick a theater from Google Maps to attach its Place ID and load live address & Maps link on demand, or just type any cinema name.'
+                          : 'Add a Google Maps Places API (New) key in Settings to search cinemas live, or enter the theater name manually.'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="field">
                 <label htmlFor="log-review" className="field-label">

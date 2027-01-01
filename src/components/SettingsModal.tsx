@@ -7,7 +7,12 @@ interface SettingsModalProps {
   settings: UserSettings;
   logs: MovieLog[];
   onClose: () => void;
-  onSaveSettings: (next: { annualGoal: number; tmdbApiKey: string }) => Promise<void>;
+  onSaveSettings: (next: {
+    annualGoal: number;
+    tmdbApiKey: string;
+    googleMapsApiKey?: string;
+    clearGoogleMapsApiKey?: boolean;
+  }) => Promise<void>;
   onImportDrafts: (drafts: MovieLogDraft[]) => Promise<number>;
 }
 
@@ -20,6 +25,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [annualGoal, setAnnualGoal] = useState(settings.annualGoal);
   const [tmdbApiKey, setTmdbApiKey] = useState(settings.tmdbApiKey);
+  const [googleMapsApiKey, setGoogleMapsApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -31,10 +37,34 @@ export function SettingsModal({
     setStatusMsg('');
     setErrorMsg('');
     try {
-      await onSaveSettings({ annualGoal, tmdbApiKey });
+      await onSaveSettings({
+        annualGoal,
+        tmdbApiKey,
+        ...(googleMapsApiKey.trim() ? { googleMapsApiKey: googleMapsApiKey.trim() } : {}),
+      });
+      setGoogleMapsApiKey('');
       setStatusMsg('Settings saved to your local database.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not save settings.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleClearGoogleMapsKey() {
+    setSaving(true);
+    setStatusMsg('');
+    setErrorMsg('');
+    try {
+      await onSaveSettings({
+        annualGoal,
+        tmdbApiKey,
+        clearGoogleMapsApiKey: true,
+      });
+      setGoogleMapsApiKey('');
+      setStatusMsg('Saved Google Maps API key cleared.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not clear Google Maps key.');
     } finally {
       setSaving(false);
     }
@@ -90,7 +120,7 @@ export function SettingsModal({
 
         <div className="modal-body">
           <form className="settings-section" onSubmit={handleSave}>
-            <h3 className="settings-heading">Yearly Goal & TMDB Metadata</h3>
+            <h3 className="settings-heading">Yearly Goal & Metadata Integrations</h3>
 
             <div className="field">
               <label htmlFor="pref-goal" className="field-label">
@@ -126,6 +156,42 @@ export function SettingsModal({
               />
               <span className="field-help">
                 Stored in your server database so both Web and Android auto-fill posters, directors, and runtimes from TMDB. Leave blank to use built-in film search (or set TMDB_API_KEY on the server).
+              </span>
+            </div>
+
+            <div className="field">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <label htmlFor="pref-gmaps" className="field-label">
+                  Google Maps API Key — Theater Search (optional)
+                </label>
+                {settings.hasSavedGoogleMapsKey && (
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onClick={handleClearGoogleMapsKey}
+                    disabled={saving}
+                  >
+                    Clear saved key
+                  </button>
+                )}
+              </div>
+              <input
+                id="pref-gmaps"
+                className="input mono"
+                type="password"
+                maxLength={300}
+                value={googleMapsApiKey}
+                onChange={(e) => setGoogleMapsApiKey(e.target.value)}
+                placeholder={
+                  settings.hasSavedGoogleMapsKey
+                    ? 'Saved on server — paste a new key to replace'
+                    : settings.hasServerGoogleMapsKey
+                    ? 'Configured via server GOOGLE_MAPS_API_KEY env var'
+                    : 'Paste a Google Maps Places API (New) key'
+                }
+              />
+              <span className="field-help">
+                Kept strictly server-side (never sent to browsers). Enables live Google Maps movie theater autocomplete and on-demand cinema addresses &amp; Maps links across Web and Android.
               </span>
             </div>
 
