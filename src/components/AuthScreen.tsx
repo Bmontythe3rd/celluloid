@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   ArrowLeft,
-  Clapperboard,
   Fingerprint,
   KeyRound,
   Loader2,
@@ -18,6 +17,7 @@ import {
   verifyLoginTotp,
   verifyLoginWithSecurityKey,
 } from '../services/authService';
+import { CelluloidLogo } from './CelluloidLogo';
 
 interface AuthScreenProps {
   authStatus: AuthStatus;
@@ -171,9 +171,7 @@ export function AuthScreen({
     <div className="auth-stage">
       <div className="auth-card">
         <div className="auth-brand">
-          <div className="brand-mark" aria-hidden="true">
-            <Clapperboard size={16} strokeWidth={1.7} />
-          </div>
+          <CelluloidLogo size={42} />
           <div>
             <h1 className="brand-name" style={{ fontSize: 30 }}>
               Celluloid

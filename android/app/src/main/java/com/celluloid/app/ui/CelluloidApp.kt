@@ -1,6 +1,7 @@
 package com.celluloid.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -99,6 +100,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -106,6 +108,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.celluloid.app.R
 import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
@@ -177,19 +180,38 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                         titleContentColor = WarmIvory,
                     ),
                     title = {
-                        Column {
-                            Text(
-                                text = "Celluloid",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = WarmIvory,
-                            )
-                            state.currentUser?.let { u ->
-                                Text(
-                                    text = "${u.displayName} · @${u.username}",
-                                    color = MutedText,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(ObsidianBg)
+                                    .border(1.dp, HairlineBorder, RoundedCornerShape(9.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                    contentDescription = "Celluloid",
+                                    modifier = Modifier.fillMaxSize(),
                                 )
+                            }
+                            Column {
+                                Text(
+                                    text = "Celluloid",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = WarmIvory,
+                                )
+                                state.currentUser?.let { u ->
+                                    Text(
+                                        text = "${u.displayName} · @${u.username}",
+                                        color = MutedText,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                    )
+                                }
                             }
                         }
                     },

@@ -1,4 +1,8 @@
-# Celluloid
+<p align="center">
+  <img src="public/icon-192.png" alt="Celluloid Logo" width="88" height="88" />
+</p>
+
+<h1 align="center">Celluloid</h1>
 
 **A quiet, cinema-first personal movie watch and review archive — sorted by year, self-hosted with SQLite, protected with TOTP 2FA, Passkeys & FIDO2 security keys, and synced in real time across Web and Android over Tailscale.**
 

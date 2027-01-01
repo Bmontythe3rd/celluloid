@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Clapperboard,
   Grid,
   Heart,
   Home,
@@ -51,6 +50,7 @@ import { FilmDetailModal } from './components/FilmDetailModal';
 import { SettingsModal } from './components/SettingsModal';
 import { AuthScreen } from './components/AuthScreen';
 import { AccountModal } from './components/AccountModal';
+import { CelluloidLogo } from './components/CelluloidLogo';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
@@ -414,9 +414,7 @@ export default function App() {
       <div className="app-shell">
         <header className="topbar">
           <div className="brand">
-            <div className="brand-mark" aria-hidden="true">
-              <Clapperboard size={15} strokeWidth={1.7} />
-            </div>
+            <CelluloidLogo size={32} />
             <h1 className="brand-name">Celluloid</h1>
           </div>
 
