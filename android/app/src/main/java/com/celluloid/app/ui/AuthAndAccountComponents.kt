@@ -1,6 +1,7 @@
 package com.celluloid.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,14 +9,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -50,14 +58,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +85,36 @@ import com.celluloid.app.ui.theme.MutedText
 import com.celluloid.app.ui.theme.ObsidianBg
 import com.celluloid.app.ui.theme.SecondaryText
 import com.celluloid.app.ui.theme.WarmIvory
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.bringIntoViewWhenImeOpens(): Modifier {
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    var isFocused by remember { mutableStateOf(false) }
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+
+    LaunchedEffect(isFocused, imeBottom) {
+        if (isFocused && imeBottom > 0) {
+            delay(80)
+            bringIntoViewRequester.bringIntoView()
+        }
+    }
+
+    return this
+        .bringIntoViewRequester(bringIntoViewRequester)
+        .onFocusEvent { state ->
+            isFocused = state.isFocused
+            if (state.isFocused) {
+                scope.launch {
+                    delay(150)
+                    bringIntoViewRequester.bringIntoView()
+                }
+            }
+        }
+}
 
 @Composable
 fun AuthFlowCard(
@@ -77,6 +122,7 @@ fun AuthFlowCard(
     viewModel: CelluloidViewModel,
 ) {
     val uriHandler = LocalUriHandler.current
+    val focusManager = LocalFocusManager.current
     val authStatus = state.authStatus
     val pending2fa = state.pending2fa
 
@@ -117,6 +163,17 @@ fun AuthFlowCard(
 
             when {
                 authStatus?.needsSetup == true -> {
+                    fun submitSetup() {
+                        if (password.length < 8) {
+                            localError = "Password must be at least 8 characters."
+                        } else if (password != confirmPassword) {
+                            localError = "Passwords do not match."
+                        } else if (!state.loading && username.isNotBlank() && password.isNotBlank()) {
+                            focusManager.clearFocus()
+                            viewModel.setupOwner(username, displayName.ifBlank { username }, password)
+                        }
+                    }
+
                     Text(
                         text = "Create Owner Account",
                         style = MaterialTheme.typography.headlineMedium,
@@ -136,14 +193,18 @@ fun AuthFlowCard(
                         onValueChange = { username = it; localError = null },
                         label = { Text("Username") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
                         label = { Text("Display Name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     OutlinedTextField(
                         value = password,
@@ -151,7 +212,12 @@ fun AuthFlowCard(
                         label = { Text("Password (min 8 chars)") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Next,
+                        ),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     OutlinedTextField(
                         value = confirmPassword,
@@ -159,19 +225,16 @@ fun AuthFlowCard(
                         label = { Text("Confirm Password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitSetup() }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     localError?.let { Text(it, color = CinemaCrimson, fontSize = 12.sp) }
                     Button(
-                        onClick = {
-                            if (password.length < 8) {
-                                localError = "Password must be at least 8 characters."
-                            } else if (password != confirmPassword) {
-                                localError = "Passwords do not match."
-                            } else {
-                                viewModel.setupOwner(username, displayName.ifBlank { username }, password)
-                            }
-                        },
+                        onClick = { submitSetup() },
                         enabled = !state.loading && username.isNotBlank() && password.isNotBlank(),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = CelluloidAmber, contentColor = ObsidianBg),
@@ -198,10 +261,22 @@ fun AuthFlowCard(
                             onValueChange = { totpCode = it },
                             label = { Text("6-digit Authenticator or Recovery Code") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (!state.loading && totpCode.isNotBlank()) {
+                                        focusManager.clearFocus()
+                                        viewModel.verifyLoginTotp(totpCode)
+                                    }
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                         )
                         Button(
-                            onClick = { viewModel.verifyLoginTotp(totpCode) },
+                            onClick = {
+                                focusManager.clearFocus()
+                                viewModel.verifyLoginTotp(totpCode)
+                            },
                             enabled = !state.loading && totpCode.isNotBlank(),
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = WarmIvory, contentColor = ObsidianBg),
@@ -257,6 +332,17 @@ fun AuthFlowCard(
                 }
 
                 registerMode && authStatus?.allowSelfRegistration == true -> {
+                    fun submitRegister() {
+                        if (password.length < 8) {
+                            localError = "Password must be at least 8 characters."
+                        } else if (password != confirmPassword) {
+                            localError = "Passwords do not match."
+                        } else if (!state.loading && username.isNotBlank() && password.isNotBlank()) {
+                            focusManager.clearFocus()
+                            viewModel.registerAccount(username, displayName.ifBlank { username }, password)
+                        }
+                    }
+
                     Text(
                         text = "Create Profile",
                         style = MaterialTheme.typography.headlineMedium,
@@ -267,14 +353,18 @@ fun AuthFlowCard(
                         onValueChange = { username = it; localError = null },
                         label = { Text("Username") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
                         label = { Text("Display Name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     OutlinedTextField(
                         value = password,
@@ -282,7 +372,12 @@ fun AuthFlowCard(
                         label = { Text("Password (min 8 chars)") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Next,
+                        ),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     OutlinedTextField(
                         value = confirmPassword,
@@ -290,19 +385,16 @@ fun AuthFlowCard(
                         label = { Text("Confirm Password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitRegister() }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     localError?.let { Text(it, color = CinemaCrimson, fontSize = 12.sp) }
                     Button(
-                        onClick = {
-                            if (password.length < 8) {
-                                localError = "Password must be at least 8 characters."
-                            } else if (password != confirmPassword) {
-                                localError = "Passwords do not match."
-                            } else {
-                                viewModel.registerAccount(username, displayName.ifBlank { username }, password)
-                            }
-                        },
+                        onClick = { submitRegister() },
                         enabled = !state.loading && username.isNotBlank() && password.isNotBlank(),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = WarmIvory, contentColor = ObsidianBg),
@@ -326,7 +418,9 @@ fun AuthFlowCard(
                         onValueChange = { username = it },
                         label = { Text("Username") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     OutlinedTextField(
                         value = password,
@@ -334,10 +428,25 @@ fun AuthFlowCard(
                         label = { Text("Password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (!state.loading && username.isNotBlank() && password.isNotBlank()) {
+                                    focusManager.clearFocus()
+                                    viewModel.loginWithPassword(username, password)
+                                }
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                     )
                     Button(
-                        onClick = { viewModel.loginWithPassword(username, password) },
+                        onClick = {
+                            focusManager.clearFocus()
+                            viewModel.loginWithPassword(username, password)
+                        },
                         enabled = !state.loading && username.isNotBlank() && password.isNotBlank(),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = WarmIvory, contentColor = ObsidianBg),
@@ -432,6 +541,7 @@ fun AccountSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),

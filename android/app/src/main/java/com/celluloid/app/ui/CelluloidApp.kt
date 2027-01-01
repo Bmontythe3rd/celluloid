@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +31,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -103,6 +107,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -246,21 +252,18 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                 }
             },
         ) { innerPadding ->
-            // Larger poster-forward 2-column cinema grid on phones (adapts wider on tablets)
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 152.dp),
-                contentPadding = PaddingValues(
-                    start = 18.dp,
-                    end = 18.dp,
-                    top = innerPadding.calculateTopPadding() + 6.dp,
-                    bottom = innerPadding.calculateBottomPadding() + 92.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                state.errorMessage?.let { err ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+            if (!state.serverReachable || !state.authenticated) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    state.errorMessage?.let { err ->
                         Surface(
                             color = CinemaCrimson.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(12.dp),
@@ -277,10 +280,8 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                             }
                         }
                     }
-                }
 
-                state.statusMessage?.let { msg ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    state.statusMessage?.let { msg ->
                         Surface(
                             color = ElevatedSurface,
                             shape = RoundedCornerShape(12.dp),
@@ -297,10 +298,8 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                             }
                         }
                     }
-                }
 
-                if (!state.serverReachable) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    if (!state.serverReachable) {
                         Surface(
                             color = ElevatedSurface,
                             shape = RoundedCornerShape(16.dp),
@@ -327,7 +326,18 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                                     label = { Text("Tailscale Server URL") },
                                     placeholder = { Text("http://100.x.y.z:8080") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            if (!state.loading && connectInput.isNotBlank()) {
+                                                viewModel.connectServer(connectInput)
+                                            }
+                                        }
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().bringIntoViewWhenImeOpens(),
                                 )
                                 Button(
                                     onClick = { viewModel.connectServer(connectInput) },
@@ -351,16 +361,68 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                                 }
                             }
                         }
-                    }
-                    return@LazyVerticalGrid
-                }
-
-                if (!state.authenticated) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    } else {
                         AuthFlowCard(state = state, viewModel = viewModel)
                     }
-                    return@LazyVerticalGrid
+
+                    Spacer(Modifier.height(24.dp))
                 }
+            } else {
+                // Larger poster-forward 2-column cinema grid on phones (adapts wider on tablets)
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 152.dp),
+                    contentPadding = PaddingValues(
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = innerPadding.calculateTopPadding() + 6.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 92.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .consumeWindowInsets(innerPadding)
+                        .imePadding(),
+                ) {
+                    state.errorMessage?.let { err ->
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Surface(
+                                color = CinemaCrimson.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, CinemaCrimson.copy(alpha = 0.35f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(err, color = WarmIvory, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                                    IconButton(onClick = { viewModel.clearMessage() }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = WarmIvory)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    state.statusMessage?.let { msg ->
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Surface(
+                                color = ElevatedSurface,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(msg, color = WarmIvory, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                                    IconButton(onClick = { viewModel.clearMessage() }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = SecondaryText)
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                 // Editorial Underline Year Rail
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -520,6 +582,7 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                     items(state.visibleLogs, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { log ->
                         JournalRowCard(log = log, onClick = { selectedLog = log })
                     }
+                }
                 }
             }
         }
@@ -1061,6 +1124,7 @@ private fun LogFilmSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -2099,15 +2163,21 @@ private fun SettingsSheet(
     onDismiss: () -> Unit,
     onSave: (String, Int, String?, String?, Boolean) -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var serverUrl by remember { mutableStateOf(initialServerUrl) }
     var goalText by remember { mutableStateOf(initialGoal.toString()) }
     var tmdbKey by remember { mutableStateOf(initialTmdbKey) }
     var googleMapsKey by remember { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = ElevatedSurface) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ElevatedSurface,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
