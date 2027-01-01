@@ -28,6 +28,7 @@ db.exec(`
     genres_json TEXT NOT NULL DEFAULT '[]',
     tags_json TEXT NOT NULL DEFAULT '[]',
     tmdb_id INTEGER NOT NULL DEFAULT 0,
+    venue TEXT NOT NULL DEFAULT '',
     rewatch INTEGER NOT NULL DEFAULT 0,
     liked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -43,6 +44,15 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 `);
+
+// Non-destructive schema migration for existing celluloid.db files
+const existingColumns = db
+  .prepare('PRAGMA table_info(movie_logs)')
+  .all()
+  .map((col) => col.name);
+if (!existingColumns.includes('venue')) {
+  db.exec("ALTER TABLE movie_logs ADD COLUMN venue TEXT NOT NULL DEFAULT '';");
+}
 
 function getTodayIso() {
   const now = new Date();
@@ -72,6 +82,13 @@ function sanitizeUrl(url) {
   const trimmed = String(url ?? '').trim().slice(0, 1000);
   if (!trimmed) return '';
   return /^https?:\/\/.+/.test(trimmed) ? trimmed : '';
+}
+
+function sanitizeVenue(raw) {
+  const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'theater' || val === 'theatre' || val === 'cinema') return 'theater';
+  if (val === 'home') return 'home';
+  return '';
 }
 
 function sanitizeLogInput(input) {
@@ -116,6 +133,7 @@ function sanitizeLogInput(input) {
     genres: sanitizeStringArray(input?.genres, 10, 40, false),
     tags: sanitizeStringArray(input?.tags, 15, 40, true),
     tmdbId,
+    venue: sanitizeVenue(input?.venue),
     rewatch: Boolean(input?.rewatch),
     liked: Boolean(input?.liked),
   };
@@ -150,6 +168,7 @@ function rowToLog(row) {
     genres: Array.isArray(genres) ? genres : [],
     tags: Array.isArray(tags) ? tags : [],
     tmdbId: row.tmdb_id,
+    venue: sanitizeVenue(row.venue),
     rewatch: Boolean(row.rewatch),
     liked: Boolean(row.liked),
     createdAt: row.created_at,
@@ -168,15 +187,15 @@ const stmtInsert = db.prepare(`
   INSERT INTO movie_logs (
     id, title, release_year, watched_date, watched_year, rating, review,
     director, poster_url, backdrop_url, runtime_minutes, genres_json,
-    tags_json, tmdb_id, rewatch, liked, created_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    tags_json, tmdb_id, venue, rewatch, liked, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const stmtUpdate = db.prepare(`
   UPDATE movie_logs SET
     title = ?, release_year = ?, watched_date = ?, watched_year = ?,
     rating = ?, review = ?, director = ?, poster_url = ?, backdrop_url = ?,
     runtime_minutes = ?, genres_json = ?, tags_json = ?, tmdb_id = ?,
-    rewatch = ?, liked = ?, updated_at = ?
+    venue = ?, rewatch = ?, liked = ?, updated_at = ?
   WHERE id = ?
 `);
 const stmtDelete = db.prepare('DELETE FROM movie_logs WHERE id = ?');
@@ -218,6 +237,7 @@ export function createMovieLog(input) {
     JSON.stringify(clean.genres),
     JSON.stringify(clean.tags),
     clean.tmdbId,
+    clean.venue,
     clean.rewatch ? 1 : 0,
     clean.liked ? 1 : 0,
     now,
@@ -250,6 +270,7 @@ export function importMovieLogs(items) {
         JSON.stringify(clean.genres),
         JSON.stringify(clean.tags),
         clean.tmdbId,
+        clean.venue,
         clean.rewatch ? 1 : 0,
         clean.liked ? 1 : 0,
         now,
@@ -284,6 +305,7 @@ export function updateMovieLog(id, input) {
     JSON.stringify(clean.genres),
     JSON.stringify(clean.tags),
     clean.tmdbId,
+    clean.venue,
     clean.rewatch ? 1 : 0,
     clean.liked ? 1 : 0,
     now,

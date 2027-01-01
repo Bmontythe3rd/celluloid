@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Calendar, Clock, Heart, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { Calendar, Clock, Heart, Home, Pencil, RotateCcw, Ticket, Trash2, X } from 'lucide-react';
 import type { MovieLog } from '../types';
 import { formatLongDate, formatRatingNumber, formatRuntime } from '../utils/format';
 import { StarDisplay } from './StarRating';
@@ -126,6 +126,18 @@ export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailMo
               <Calendar size={13} />
               Watched {formatLongDate(log.watchedDate)}
             </span>
+            {log.venue === 'theater' && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text)' }}>
+                <Ticket size={13} />
+                Movie Theater
+              </span>
+            )}
+            {log.venue === 'home' && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--silver)' }}>
+                <Home size={13} />
+                At Home
+              </span>
+            )}
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <StarDisplay rating={log.rating} size={14} />
               {log.rating > 0 && (

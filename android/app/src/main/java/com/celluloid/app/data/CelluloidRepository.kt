@@ -126,6 +126,7 @@ class CelluloidApiClient {
             put("genres", JSONArray(draft.genres))
             put("tags", JSONArray(draft.tags))
             put("tmdbId", draft.tmdbId.coerceAtLeast(0))
+            put("venue", draft.venue)
             put("rewatch", draft.rewatch)
             put("liked", draft.liked)
         }
@@ -146,6 +147,7 @@ class CelluloidApiClient {
         genres = parseStringList(obj.optJSONArray("genres")),
         tags = parseStringList(obj.optJSONArray("tags")),
         tmdbId = obj.optInt("tmdbId", 0),
+        venue = obj.optString("venue", ""),
         rewatch = obj.optBoolean("rewatch", false),
         liked = obj.optBoolean("liked", false),
         createdAt = obj.optString("createdAt", ""),

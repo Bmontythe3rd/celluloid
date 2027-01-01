@@ -1,3 +1,5 @@
+export type WatchVenue = '' | 'theater' | 'home';
+
 export interface MovieLog {
   id: string;
   title: string;
@@ -13,6 +15,7 @@ export interface MovieLog {
   genres: string[];
   tags: string[];
   tmdbId: number;
+  venue: WatchVenue;
   rewatch: boolean;
   liked: boolean;
   createdAt: string;

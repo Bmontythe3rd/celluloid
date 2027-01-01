@@ -20,6 +20,7 @@ data class MovieLog(
     val genres: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
     val tmdbId: Int = 0,
+    val venue: String = "",
     val rewatch: Boolean = false,
     val liked: Boolean = false,
     val createdAt: String = Instant.now().toString(),
@@ -39,6 +40,7 @@ data class MovieLogDraft(
     val genres: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
     val tmdbId: Int = 0,
+    val venue: String = "",
     val rewatch: Boolean = false,
     val liked: Boolean = false,
 )

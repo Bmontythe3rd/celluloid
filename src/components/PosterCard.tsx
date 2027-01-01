@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Heart, RotateCcw } from 'lucide-react';
+import { Heart, Home, RotateCcw, Ticket } from 'lucide-react';
 import type { MovieLog } from '../types';
 import { formatShortDate } from '../utils/format';
 import { StarDisplay } from './StarRating';
@@ -62,6 +62,8 @@ export function PosterCard({ log, onSelect }: PosterCardProps) {
         <div className="poster-resting-bar">
           <StarDisplay rating={log.rating} size={11.5} />
           <span className="poster-flags">
+            {log.venue === 'theater' && <Ticket size={11} aria-label="Movie Theater" />}
+            {log.venue === 'home' && <Home size={11} aria-label="At Home" />}
             {log.rewatch && <RotateCcw size={11} />}
             {log.liked && <Heart size={11} className="poster-flag-liked" fill="currentColor" />}
           </span>
@@ -72,7 +74,11 @@ export function PosterCard({ log, onSelect }: PosterCardProps) {
           {log.review && <p className="poster-hover-review">“{log.review}”</p>}
           <div className="poster-hover-meta">
             <StarDisplay rating={log.rating} size={12} />
-            <span className="mono">{formatShortDate(log.watchedDate)}</span>
+            <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              {log.venue === 'theater' && <Ticket size={11} />}
+              {log.venue === 'home' && <Home size={11} />}
+              {formatShortDate(log.watchedDate)}
+            </span>
           </div>
         </div>
       </div>

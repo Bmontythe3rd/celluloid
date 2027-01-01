@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocalMovies
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
@@ -334,27 +336,58 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(
-                                    selected = state.onlyFavorites,
-                                    onClick = { viewModel.toggleFavorites() },
-                                    shape = CircleShape,
-                                    label = { Text("Favorites", fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = CelluloidAmber,
-                                        selectedLabelColor = ObsidianBg,
-                                    ),
-                                )
-                                FilterChip(
-                                    selected = state.onlyRewatches,
-                                    onClick = { viewModel.toggleRewatches() },
-                                    shape = CircleShape,
-                                    label = { Text("Rewatches", fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = CelluloidAmber,
-                                        selectedLabelColor = ObsidianBg,
-                                    ),
-                                )
+                            LazyRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item {
+                                    FilterChip(
+                                        selected = state.venueFilter == "theater",
+                                        onClick = { viewModel.toggleVenueFilter("theater") },
+                                        shape = CircleShape,
+                                        label = { Text("Theater", fontSize = 12.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = CelluloidAmber,
+                                            selectedLabelColor = ObsidianBg,
+                                        ),
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = state.venueFilter == "home",
+                                        onClick = { viewModel.toggleVenueFilter("home") },
+                                        shape = CircleShape,
+                                        label = { Text("Home", fontSize = 12.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = CelluloidAmber,
+                                            selectedLabelColor = ObsidianBg,
+                                        ),
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = state.onlyFavorites,
+                                        onClick = { viewModel.toggleFavorites() },
+                                        shape = CircleShape,
+                                        label = { Text("Favorites", fontSize = 12.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = CelluloidAmber,
+                                            selectedLabelColor = ObsidianBg,
+                                        ),
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = state.onlyRewatches,
+                                        onClick = { viewModel.toggleRewatches() },
+                                        shape = CircleShape,
+                                        label = { Text("Rewatches", fontSize = 12.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = CelluloidAmber,
+                                            selectedLabelColor = ObsidianBg,
+                                        ),
+                                    )
+                                }
                             }
                             Row {
                                 IconButton(onClick = { viewModel.setLayout(ViewLayout.GRID) }) {
@@ -500,6 +533,7 @@ private fun UnboxedYearlySummary(
     val rated = logs.filter { it.rating > 0.0 }
     val avgRating = if (rated.isNotEmpty()) rated.map { it.rating }.average() else 0.0
     val totalMinutes = logs.sumOf { it.runtimeMinutes }
+    val inTheaters = logs.count { it.venue == "theater" }
     val favorites = logs.count { it.liked }
     val rewatches = logs.count { it.rewatch }
     val maxMonth = (monthlyCounts.maxOrNull() ?: 1).coerceAtLeast(1)
@@ -558,6 +592,7 @@ private fun UnboxedYearlySummary(
         ) {
             MetricStat("AVG", Formatters.formatRating(avgRating))
             MetricStat("TIME", Formatters.formatRuntime(totalMinutes))
+            MetricStat("THEATER", inTheaters.toString())
             MetricStat("FAVS", favorites.toString())
             MetricStat("REWATCH", rewatches.toString())
         }
@@ -713,6 +748,21 @@ private fun PosterGridCard(log: MovieLog, onClick: () -> Unit) {
                 ) {
                     StarRow(rating = log.rating, starSize = 12)
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (log.venue == "theater") {
+                            Icon(
+                                Icons.Default.LocalMovies,
+                                contentDescription = "Movie Theater",
+                                tint = WarmIvory,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        } else if (log.venue == "home") {
+                            Icon(
+                                Icons.Default.Home,
+                                contentDescription = "At Home",
+                                tint = SecondaryText,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                         if (log.rewatch) {
                             Icon(
                                 Icons.Default.Replay,
@@ -811,6 +861,8 @@ private fun JournalRowCard(log: MovieLog, onClick: () -> Unit) {
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StarRow(rating = log.rating, starSize = 13)
+                    if (log.venue == "theater") Icon(Icons.Default.LocalMovies, null, tint = WarmIvory, modifier = Modifier.size(13.dp))
+                    if (log.venue == "home") Icon(Icons.Default.Home, null, tint = SecondaryText, modifier = Modifier.size(13.dp))
                     if (log.liked) Icon(Icons.Default.Favorite, null, tint = CinemaCrimson, modifier = Modifier.size(13.dp))
                     if (log.rewatch) Icon(Icons.Default.Replay, null, tint = SecondaryText, modifier = Modifier.size(13.dp))
                 }
@@ -867,6 +919,7 @@ private fun LogFilmSheet(
     var tmdbId by remember { mutableIntStateOf(existingLog?.tmdbId ?: 0) }
     var genres by remember { mutableStateOf(existingLog?.genres ?: emptyList()) }
     var rating by remember { mutableDoubleStateOf(existingLog?.rating ?: 0.0) }
+    var venue by remember { mutableStateOf(existingLog?.venue ?: "") }
     var liked by remember { mutableStateOf(existingLog?.liked ?: false) }
     var rewatch by remember { mutableStateOf(existingLog?.rewatch ?: false) }
     var tagsText by remember { mutableStateOf(existingLog?.tags?.joinToString(", ") ?: "") }
@@ -1111,6 +1164,40 @@ private fun LogFilmSheet(
                 }
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Where did you watch it?", color = SecondaryText, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(
+                        selected = venue == "home",
+                        onClick = { venue = if (venue == "home") "" else "home" },
+                        shape = CircleShape,
+                        label = { Text("At Home") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = WarmIvory,
+                            selectedLabelColor = ObsidianBg,
+                            selectedLeadingIconColor = ObsidianBg,
+                        ),
+                    )
+                    FilterChip(
+                        selected = venue == "theater",
+                        onClick = { venue = if (venue == "theater") "" else "theater" },
+                        shape = CircleShape,
+                        label = { Text("Movie Theater") },
+                        leadingIcon = {
+                            Icon(Icons.Default.LocalMovies, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = WarmIvory,
+                            selectedLabelColor = ObsidianBg,
+                            selectedLeadingIconColor = ObsidianBg,
+                        ),
+                    )
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterChip(
                     selected = liked,
@@ -1217,6 +1304,7 @@ private fun LogFilmSheet(
                         genres = genres,
                         tags = tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() },
                         tmdbId = tmdbId,
+                        venue = venue,
                         rewatch = rewatch,
                         liked = liked,
                     )
@@ -1378,7 +1466,13 @@ private fun FilmDetailSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Watched ${log.watchedDate}",
+                        buildString {
+                            append("Watched ${log.watchedDate}")
+                            when (log.venue) {
+                                "theater" -> append(" · Movie Theater")
+                                "home" -> append(" · At Home")
+                            }
+                        },
                         color = SecondaryText,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,

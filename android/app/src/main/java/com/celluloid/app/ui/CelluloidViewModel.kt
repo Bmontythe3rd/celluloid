@@ -31,6 +31,7 @@ data class CelluloidUiState(
     val selectedMonth: Int? = null,
     val viewLayout: ViewLayout = ViewLayout.GRID,
     val searchQuery: String = "",
+    val venueFilter: String = "",
     val onlyFavorites: Boolean = false,
     val onlyRewatches: Boolean = false,
     val catalogResults: List<SearchMovieResult> = emptyList(),
@@ -68,6 +69,7 @@ data class CelluloidUiState(
             return yearScopedLogs.filter { log ->
                 val matchMonth =
                     selectedMonth == null || Formatters.extractMonthIndex(log.watchedDate) == selectedMonth
+                val matchVenue = venueFilter.isEmpty() || log.venue == venueFilter
                 val matchFav = !onlyFavorites || log.liked
                 val matchRewatch = !onlyRewatches || log.rewatch
                 val matchQuery = q.isEmpty() ||
@@ -75,7 +77,7 @@ data class CelluloidUiState(
                     log.director.lowercase().contains(q) ||
                     log.review.lowercase().contains(q) ||
                     log.tags.any { it.lowercase().contains(q) }
-                matchMonth && matchFav && matchRewatch && matchQuery
+                matchMonth && matchVenue && matchFav && matchRewatch && matchQuery
             }
         }
 }
@@ -181,6 +183,12 @@ class CelluloidViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun toggleVenueFilter(venue: String) {
+        _uiState.update {
+            it.copy(venueFilter = if (it.venueFilter == venue) "" else venue)
+        }
     }
 
     fun toggleFavorites() {

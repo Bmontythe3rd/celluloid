@@ -4,13 +4,15 @@ import {
   ChevronUp,
   Film,
   Heart,
+  Home,
   Loader2,
   PenLine,
   RotateCcw,
   Search,
+  Ticket,
   X,
 } from 'lucide-react';
-import type { MovieLog, MovieLogDraft, SearchMovieResult } from '../types';
+import type { MovieLog, MovieLogDraft, SearchMovieResult, WatchVenue } from '../types';
 import { fetchTmdbDetails, searchMoviesCatalog } from '../services/movieService';
 import { extractWatchedYear, getTodayIso } from '../utils/format';
 import { StarRatingInput } from './StarRating';
@@ -38,6 +40,7 @@ const EMPTY_DRAFT = (): MovieLogDraft => {
     genres: [],
     tags: [],
     tmdbId: 0,
+    venue: '',
     rewatch: false,
     liked: false,
   };
@@ -74,6 +77,7 @@ export function LogMovieModal({
           genres: existingLog.genres,
           tags: existingLog.tags,
           tmdbId: existingLog.tmdbId,
+          venue: existingLog.venue ?? '',
           rewatch: existingLog.rewatch,
           liked: existingLog.liked,
         }
@@ -86,6 +90,10 @@ export function LogMovieModal({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  function toggleVenue(target: WatchVenue) {
+    setDraft((prev) => ({ ...prev, venue: prev.venue === target ? '' : target }));
+  }
 
   useEffect(() => {
     if (step === 'search') {
@@ -378,23 +386,42 @@ export function LogMovieModal({
                 </div>
               </div>
 
-              <div className="toggle-row">
-                <button
-                  type="button"
-                  className={`toggle-pill ${draft.liked ? 'toggle-pill--liked' : ''}`}
-                  onClick={() => setDraft({ ...draft, liked: !draft.liked })}
-                >
-                  <Heart size={14} fill={draft.liked ? 'currentColor' : 'none'} />
-                  Favorite
-                </button>
-                <button
-                  type="button"
-                  className={`toggle-pill ${draft.rewatch ? 'toggle-pill--active' : ''}`}
-                  onClick={() => setDraft({ ...draft, rewatch: !draft.rewatch })}
-                >
-                  <RotateCcw size={14} />
-                  Rewatch
-                </button>
+              <div className="field">
+                <span className="field-label">Where did you watch it?</span>
+                <div className="toggle-row">
+                  <button
+                    type="button"
+                    className={`toggle-pill ${draft.venue === 'home' ? 'toggle-pill--active' : ''}`}
+                    onClick={() => toggleVenue('home')}
+                  >
+                    <Home size={14} />
+                    At Home
+                  </button>
+                  <button
+                    type="button"
+                    className={`toggle-pill ${draft.venue === 'theater' ? 'toggle-pill--active' : ''}`}
+                    onClick={() => toggleVenue('theater')}
+                  >
+                    <Ticket size={14} />
+                    Movie Theater
+                  </button>
+                  <button
+                    type="button"
+                    className={`toggle-pill ${draft.liked ? 'toggle-pill--liked' : ''}`}
+                    onClick={() => setDraft({ ...draft, liked: !draft.liked })}
+                  >
+                    <Heart size={14} fill={draft.liked ? 'currentColor' : 'none'} />
+                    Favorite
+                  </button>
+                  <button
+                    type="button"
+                    className={`toggle-pill ${draft.rewatch ? 'toggle-pill--active' : ''}`}
+                    onClick={() => setDraft({ ...draft, rewatch: !draft.rewatch })}
+                  >
+                    <RotateCcw size={14} />
+                    Rewatch
+                  </button>
+                </div>
               </div>
 
               <div className="field">

@@ -3,11 +3,13 @@ import {
   Clapperboard,
   Grid,
   Heart,
+  Home,
   List,
   Plus,
   RotateCcw,
   Search,
   Settings,
+  Ticket,
 } from 'lucide-react';
 import {
   createMovieLog,
@@ -50,6 +52,7 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [sortMode, setSortMode] = useState<SortMode>('watched-desc');
   const [searchTerm, setSearchTerm] = useState('');
+  const [venueFilter, setVenueFilter] = useState<'' | 'theater' | 'home'>('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [onlyRewatches, setOnlyRewatches] = useState(false);
 
@@ -148,9 +151,10 @@ export default function App() {
         ? rated.reduce((sum, l) => sum + l.rating, 0) / rated.length
         : 0;
     const totalMinutes = yearScopedLogs.reduce((sum, l) => sum + (l.runtimeMinutes || 0), 0);
+    const inTheaters = yearScopedLogs.filter((l) => l.venue === 'theater').length;
     const rewatches = yearScopedLogs.filter((l) => l.rewatch).length;
     const favorites = yearScopedLogs.filter((l) => l.liked).length;
-    return { total, avgRating, totalMinutes, rewatches, favorites };
+    return { total, avgRating, totalMinutes, inTheaters, rewatches, favorites };
   }, [yearScopedLogs]);
 
   const visibleLogs = useMemo(() => {
@@ -159,6 +163,7 @@ export default function App() {
       if (selectedMonth !== null && extractWatchedMonth(item.watchedDate) !== selectedMonth) {
         return false;
       }
+      if (venueFilter && item.venue !== venueFilter) return false;
       if (onlyFavorites && !item.liked) return false;
       if (onlyRewatches && !item.rewatch) return false;
       if (!q) return true;
@@ -190,7 +195,7 @@ export default function App() {
       }
     });
     return sorted;
-  }, [onlyFavorites, onlyRewatches, searchTerm, selectedMonth, sortMode, yearScopedLogs]);
+  }, [onlyFavorites, onlyRewatches, searchTerm, selectedMonth, sortMode, venueFilter, yearScopedLogs]);
 
   const journalGroups = useMemo(() => {
     const groups = new Map<string, { label: string; items: MovieLog[] }>();
@@ -370,6 +375,10 @@ export default function App() {
                 <span className="metric-label">Watch Time</span>
               </div>
               <div className="metric-item">
+                <span className="metric-value mono">{stats.inTheaters}</span>
+                <span className="metric-label">In Theaters</span>
+              </div>
+              <div className="metric-item">
                 <span className="metric-value mono">{stats.favorites}</span>
                 <span className="metric-label">Favorites</span>
               </div>
@@ -444,6 +453,24 @@ export default function App() {
           <div className="toolbar-right">
             <button
               type="button"
+              className={`filter-chip ${venueFilter === 'theater' ? 'filter-chip--active' : ''}`}
+              onClick={() => setVenueFilter((v) => (v === 'theater' ? '' : 'theater'))}
+            >
+              <Ticket size={13} />
+              Theater
+            </button>
+
+            <button
+              type="button"
+              className={`filter-chip ${venueFilter === 'home' ? 'filter-chip--active' : ''}`}
+              onClick={() => setVenueFilter((v) => (v === 'home' ? '' : 'home'))}
+            >
+              <Home size={13} />
+              Home
+            </button>
+
+            <button
+              type="button"
               className={`filter-chip ${onlyFavorites ? 'filter-chip--active' : ''}`}
               onClick={() => setOnlyFavorites((v) => !v)}
             >
@@ -508,7 +535,7 @@ export default function App() {
                   : `No films logged in ${selectedYear}`}
               </h3>
               <p className="empty-copy">
-                {searchTerm || onlyFavorites || onlyRewatches || selectedMonth !== null
+                {searchTerm || venueFilter || onlyFavorites || onlyRewatches || selectedMonth !== null
                   ? 'No entries match your active filters. Try clearing a filter or switching years.'
                   : 'Log your first film to start tracking your year, or import a Letterboxd CSV in Settings.'}
               </p>
@@ -583,6 +610,10 @@ export default function App() {
                       <div className="journal-right">
                         <StarDisplay rating={log.rating} size={13} />
                         <div className="journal-flags">
+                          {log.venue === 'theater' && (
+                            <Ticket size={13} aria-label="Movie Theater" />
+                          )}
+                          {log.venue === 'home' && <Home size={13} aria-label="At Home" />}
                           {log.liked && (
                             <Heart size={13} className="flag-liked" fill="currentColor" />
                           )}
