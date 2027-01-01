@@ -20,7 +20,7 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '5mb' }));
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
-const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_POSTER = 'https://image.tmdb.org/t/p/w780';
 const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
 
 function getTmdbAuth(key) {

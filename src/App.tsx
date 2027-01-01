@@ -119,6 +119,16 @@ export default function App() {
     return logs.filter((item) => item.watchedYear === selectedYear);
   }, [logs, selectedYear]);
 
+  // Pick atmospheric TMDB backdrop from the most recently watched (or favorited) film in the active year
+  const heroBackdropUrl = useMemo(() => {
+    const scopedMatch =
+      yearScopedLogs.find((l) => l.liked && l.backdropUrl) ||
+      yearScopedLogs.find((l) => l.backdropUrl);
+    if (scopedMatch?.backdropUrl) return scopedMatch.backdropUrl;
+    const anyMatch = logs.find((l) => l.backdropUrl);
+    return anyMatch?.backdropUrl || '';
+  }, [logs, yearScopedLogs]);
+
   const monthlyCounts = useMemo(() => {
     const buckets = Array(12).fill(0) as number[];
     for (const item of yearScopedLogs) {
@@ -237,260 +247,27 @@ export default function App() {
   const hasTmdbConfigured = Boolean(settings.tmdbApiKey.trim() || settings.hasServerTmdbKey);
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <Clapperboard size={16} strokeWidth={1.8} />
-          </div>
-          <h1 className="brand-name">Celluloid</h1>
-        </div>
-
-        <div className="topbar-actions">
-          <button
-            id="btn-log-film"
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              setEditingLog(null);
-              setLogModalOpen(true);
-            }}
-          >
-            <Plus size={15} strokeWidth={2.2} />
-            Log Film
-            <span className="kbd-hint">N</span>
-          </button>
-
-          <button
-            id="btn-settings"
-            type="button"
-            className="btn btn-icon"
-            title="Archive Settings & Import/Export"
-            aria-label="Archive Settings"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings size={15} />
-          </button>
-        </div>
-      </header>
-
-      {dataError && (
-        <div className="notice-banner notice-banner--error" role="alert">
-          <div className="notice-copy" style={{ color: '#f49b93' }}>
-            <span>{dataError}</span>
-          </div>
-          <button type="button" className="btn" onClick={refreshArchive}>
-            Retry
-          </button>
+    <>
+      {/* Atmospheric Cinema Backdrop dissolved into pitch obsidian */}
+      {heroBackdropUrl && (
+        <div className="cinema-backdrop" aria-hidden="true">
+          <img src={heroBackdropUrl} alt="" className="cinema-backdrop-img" />
+          <div className="cinema-backdrop-scrim" />
         </div>
       )}
 
-      {/* Year Rail */}
-      <nav className="year-rail-wrap" aria-label="Filter watch log by year">
-        <button
-          type="button"
-          className={`year-tab ${selectedYear === 'all' ? 'year-tab--active' : ''}`}
-          onClick={() => {
-            setSelectedYear('all');
-            setSelectedMonth(null);
-          }}
-        >
-          <span className="year-tab-label">All Years</span>
-          <span className="year-tab-count mono">{logs.length}</span>
-        </button>
-
-        {yearSummaryList.map(({ year, count }) => (
-          <button
-            key={year}
-            type="button"
-            className={`year-tab ${selectedYear === year ? 'year-tab--active' : ''}`}
-            onClick={() => {
-              setSelectedYear(year);
-              setSelectedMonth(null);
-            }}
-          >
-            <span className="year-tab-label mono">{year}</span>
-            <span className="year-tab-count mono">{count}</span>
-          </button>
-        ))}
-      </nav>
-
-      {/* Yearly Ledger Summary */}
-      <section className="year-summary" aria-label="Yearly watch summary">
-        <div>
-          <div className="year-heading-row">
-            <h2 className="year-headline">
-              {selectedYear === 'all' ? 'All Time' : selectedYear}
-            </h2>
-            <span className="year-film-total mono">
-              {stats.total} {stats.total === 1 ? 'film' : 'films'}
-            </span>
+      <div className="app-shell">
+        <header className="topbar">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              <Clapperboard size={15} strokeWidth={1.7} />
+            </div>
+            <h1 className="brand-name">Celluloid</h1>
           </div>
 
-          {showGoalBar && (
-            <div className="year-goal-wrap">
-              <div className="year-goal-label">
-                <span>Annual goal</span>
-                <span className="mono">
-                  {stats.total} / {settings.annualGoal} ({goalPct}%)
-                </span>
-              </div>
-              <div className="year-goal-bar">
-                <div className="year-goal-fill" style={{ width: `${goalPct}%` }} />
-              </div>
-            </div>
-          )}
-
-          <div className="year-metrics">
-            <div className="metric-item">
-              <span className="metric-value mono">{formatRatingNumber(stats.avgRating)}</span>
-              <span className="metric-label">Avg Rating</span>
-            </div>
-            <div className="metric-item">
-              <span className="metric-value mono">{formatRuntime(stats.totalMinutes)}</span>
-              <span className="metric-label">Watch Time</span>
-            </div>
-            <div className="metric-item">
-              <span className="metric-value mono">{stats.favorites}</span>
-              <span className="metric-label">Favorites</span>
-            </div>
-            <div className="metric-item">
-              <span className="metric-value mono">{stats.rewatches}</span>
-              <span className="metric-label">Rewatches</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="cadence-wrap">
-          <div className="cadence-header">
-            <span>Monthly cadence</span>
-            {selectedMonth !== null ? (
-              <button
-                type="button"
-                className="text-btn"
-                style={{ color: 'var(--accent)' }}
-                onClick={() => setSelectedMonth(null)}
-              >
-                Showing {MONTH_LONG[selectedMonth]} · Clear
-              </button>
-            ) : (
-              <span>Click a month to filter</span>
-            )}
-          </div>
-          <div className="cadence-bars" role="group" aria-label="Movies watched by month">
-            {monthlyCounts.map((count, idx) => {
-              const pct =
-                count === 0 ? 4 : Math.max(14, Math.round((count / maxMonthlyCount) * 100));
-              const isSelected = selectedMonth === idx;
-              return (
-                <button
-                  key={MONTH_SHORT[idx]}
-                  type="button"
-                  className={`cadence-col ${isSelected ? 'cadence-col--selected' : ''}`}
-                  title={`${MONTH_LONG[idx]}: ${count} ${count === 1 ? 'film' : 'films'}`}
-                  onClick={() => setSelectedMonth(isSelected ? null : idx)}
-                >
-                  <div className="cadence-bar-track">
-                    <div
-                      className="cadence-bar-fill"
-                      style={{ height: `${pct}%`, opacity: count === 0 ? 0.2 : 1 }}
-                    />
-                  </div>
-                  <span className="cadence-month mono">{MONTH_SHORT[idx][0]}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* Filter & View Toolbar */}
-      <div className="toolbar">
-        <div className="toolbar-left">
-          <div className="search-box">
-            <Search size={14} />
-            <input
-              id="archive-search"
-              type="text"
-              placeholder="Filter by title, director, tag, or review..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div className="toolbar-right">
-          <button
-            type="button"
-            className={`filter-chip ${onlyFavorites ? 'filter-chip--active' : ''}`}
-            onClick={() => setOnlyFavorites((v) => !v)}
-          >
-            <Heart size={13} fill={onlyFavorites ? 'currentColor' : 'none'} />
-            Favorites
-          </button>
-
-          <button
-            type="button"
-            className={`filter-chip ${onlyRewatches ? 'filter-chip--active' : ''}`}
-            onClick={() => setOnlyRewatches((v) => !v)}
-          >
-            <RotateCcw size={13} />
-            Rewatches
-          </button>
-
-          <select
-            aria-label="Sort films"
-            className="select-control"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as SortMode)}
-          >
-            <option value="watched-desc">Watched: Newest</option>
-            <option value="watched-asc">Watched: Oldest</option>
-            <option value="rating-desc">Rating: Highest</option>
-            <option value="release-desc">Release Year</option>
-            <option value="title-asc">Title: A–Z</option>
-          </select>
-
-          <div className="segmented" role="group" aria-label="View layout">
+          <div className="topbar-actions">
             <button
-              type="button"
-              className={`segmented-btn ${viewMode === 'grid' ? 'segmented-btn--active' : ''}`}
-              onClick={() => setViewMode('grid')}
-            >
-              <Grid size={13} />
-              Posters
-            </button>
-            <button
-              type="button"
-              className={`segmented-btn ${viewMode === 'journal' ? 'segmented-btn--active' : ''}`}
-              onClick={() => setViewMode('journal')}
-            >
-              <List size={13} />
-              Journal
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <main>
-        {loading ? (
-          <div className="empty-state">
-            <p className="empty-copy">Loading your watch archive...</p>
-          </div>
-        ) : visibleLogs.length === 0 ? (
-          <div className="empty-state">
-            <h3 className="empty-title">
-              {selectedYear === 'all'
-                ? 'Your archive is empty'
-                : `No films logged in ${selectedYear}`}
-            </h3>
-            <p className="empty-copy">
-              {searchTerm || onlyFavorites || onlyRewatches || selectedMonth !== null
-                ? 'No entries match your active filters. Try clearing a filter or switching years.'
-                : 'Log your first film to start tracking your year, or import a Letterboxd CSV in Settings.'}
-            </p>
-            <button
+              id="btn-log-film"
               type="button"
               className="btn btn-primary"
               onClick={() => {
@@ -498,116 +275,362 @@ export default function App() {
                 setLogModalOpen(true);
               }}
             >
-              <Plus size={15} />
-              Log a Film
+              <Plus size={15} strokeWidth={2.2} />
+              Log Film
+              <span className="kbd-hint">N</span>
+            </button>
+
+            <button
+              id="btn-settings"
+              type="button"
+              className="btn btn-icon"
+              title="Archive Settings & Import/Export"
+              aria-label="Archive Settings"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Settings size={15} />
             </button>
           </div>
-        ) : viewMode === 'grid' ? (
-          <div className="poster-grid">
-            {visibleLogs.map((log) => (
-              <PosterCard key={log.id} log={log} onSelect={setActiveLog} />
-            ))}
-          </div>
-        ) : (
-          <div className="journal-list">
-            {journalGroups.map((group) => (
-              <section key={group.key}>
-                <div className="journal-group-header">
-                  <h3 className="journal-group-title">{group.label}</h3>
-                  <span className="journal-group-count mono">
-                    {group.items.length} {group.items.length === 1 ? 'film' : 'films'}
-                  </span>
-                </div>
-                {group.items.map((log) => (
-                  <button
-                    key={log.id}
-                    type="button"
-                    className="journal-row"
-                    onClick={() => setActiveLog(log)}
-                  >
-                    <div className="journal-date-col">
-                      <span className="journal-day mono">{formatShortDate(log.watchedDate)}</span>
-                      <span className="journal-year-small mono">{log.watchedYear}</span>
-                    </div>
+        </header>
 
-                    <div className="journal-thumb">
-                      {log.posterUrl ? (
-                        <img src={log.posterUrl} alt="" loading="lazy" />
-                      ) : (
-                        <span>{log.title.slice(0, 1).toUpperCase()}</span>
-                      )}
-                    </div>
-
-                    <div className="journal-body">
-                      <div className="journal-title-line">
-                        <span className="journal-title">{log.title}</span>
-                        {log.releaseYear > 0 && (
-                          <span className="journal-release mono">{log.releaseYear}</span>
-                        )}
-                      </div>
-                      {log.director && <div className="journal-director">{log.director}</div>}
-                      {log.review && <p className="journal-review-excerpt">{log.review}</p>}
-                      {log.tags.length > 0 && (
-                        <div className="journal-tags">
-                          {log.tags.map((t) => (
-                            <span key={t} className="tag-pill">
-                              #{t}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="journal-right">
-                      <StarDisplay rating={log.rating} size={13} />
-                      <div className="journal-flags">
-                        {log.liked && (
-                          <Heart size={13} className="flag-liked" fill="currentColor" />
-                        )}
-                        {log.rewatch && <RotateCcw size={13} />}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </section>
-            ))}
+        {dataError && (
+          <div className="notice-banner notice-banner--error" role="alert">
+            <div className="notice-copy" style={{ color: '#ff9494' }}>
+              <span>{dataError}</span>
+            </div>
+            <button type="button" className="btn" onClick={refreshArchive}>
+              Retry
+            </button>
           </div>
         )}
-      </main>
 
-      {logModalOpen && (
-        <LogMovieModal
-          existingLog={editingLog}
-          hasTmdbConfigured={hasTmdbConfigured}
-          onClose={() => {
-            setLogModalOpen(false);
-            setEditingLog(null);
-          }}
-          onSave={handleSaveMovie}
-        />
-      )}
+        {/* Underline Year Rail */}
+        <nav className="year-rail-wrap" aria-label="Filter watch log by year">
+          <button
+            type="button"
+            className={`year-tab ${selectedYear === 'all' ? 'year-tab--active' : ''}`}
+            onClick={() => {
+              setSelectedYear('all');
+              setSelectedMonth(null);
+            }}
+          >
+            <span className="year-tab-label">All Years</span>
+            <span className="year-tab-count mono">{logs.length}</span>
+          </button>
 
-      {activeLog && (
-        <FilmDetailModal
-          log={activeLog}
-          onClose={() => setActiveLog(null)}
-          onEdit={(logToEdit) => {
-            setEditingLog(logToEdit);
-            setLogModalOpen(true);
-          }}
-          onDelete={handleDeleteMovie}
-        />
-      )}
+          {yearSummaryList.map(({ year, count }) => (
+            <button
+              key={year}
+              type="button"
+              className={`year-tab ${selectedYear === year ? 'year-tab--active' : ''}`}
+              onClick={() => {
+                setSelectedYear(year);
+                setSelectedMonth(null);
+              }}
+            >
+              <span className="year-tab-label mono">{year}</span>
+              <span className="year-tab-count mono">{count}</span>
+            </button>
+          ))}
+        </nav>
 
-      {settingsOpen && (
-        <SettingsModal
-          settings={settings}
-          logs={logs}
-          onClose={() => setSettingsOpen(false)}
-          onSaveSettings={handleSaveSettings}
-          onImportDrafts={handleImportDrafts}
-        />
-      )}
-    </div>
+        {/* Unboxed Editorial Yearly Summary */}
+        <section className="year-summary" aria-label="Yearly watch summary">
+          <div>
+            <div className="year-heading-row">
+              <h2 className="year-headline">
+                {selectedYear === 'all' ? 'All Time' : selectedYear}
+              </h2>
+              <span className="year-film-total mono">
+                {stats.total} {stats.total === 1 ? 'film' : 'films'}
+              </span>
+            </div>
+
+            {showGoalBar && (
+              <div className="year-goal-wrap">
+                <div className="year-goal-label">
+                  <span>Annual goal</span>
+                  <span className="mono">
+                    {stats.total} / {settings.annualGoal} · {goalPct}%
+                  </span>
+                </div>
+                <div className="year-goal-bar">
+                  <div className="year-goal-fill" style={{ width: `${goalPct}%` }} />
+                </div>
+              </div>
+            )}
+
+            <div className="year-metrics">
+              <div className="metric-item">
+                <span className="metric-value mono">{formatRatingNumber(stats.avgRating)}</span>
+                <span className="metric-label">Avg Rating</span>
+              </div>
+              <div className="metric-item">
+                <span className="metric-value mono">{formatRuntime(stats.totalMinutes)}</span>
+                <span className="metric-label">Watch Time</span>
+              </div>
+              <div className="metric-item">
+                <span className="metric-value mono">{stats.favorites}</span>
+                <span className="metric-label">Favorites</span>
+              </div>
+              <div className="metric-item">
+                <span className="metric-value mono">{stats.rewatches}</span>
+                <span className="metric-label">Rewatches</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="cadence-wrap">
+            <div className="cadence-header">
+              <span>Monthly cadence</span>
+              {selectedMonth !== null ? (
+                <button
+                  type="button"
+                  className="text-btn"
+                  style={{ color: 'var(--text)', textTransform: 'none', letterSpacing: 0 }}
+                  onClick={() => setSelectedMonth(null)}
+                >
+                  {MONTH_LONG[selectedMonth]} · Clear
+                </button>
+              ) : (
+                <span style={{ textTransform: 'none', letterSpacing: 0 }}>Click a month to filter</span>
+              )}
+            </div>
+            <div className="cadence-bars" role="group" aria-label="Movies watched by month">
+              {monthlyCounts.map((count, idx) => {
+                const pct =
+                  count === 0 ? 5 : Math.max(16, Math.round((count / maxMonthlyCount) * 100));
+                const isSelected = selectedMonth === idx;
+                return (
+                  <button
+                    key={MONTH_SHORT[idx]}
+                    type="button"
+                    className={`cadence-col ${isSelected ? 'cadence-col--selected' : ''} ${
+                      count > 0 ? 'cadence-col--has-data' : ''
+                    }`}
+                    title={`${MONTH_LONG[idx]}: ${count} ${count === 1 ? 'film' : 'films'}`}
+                    onClick={() => setSelectedMonth(isSelected ? null : idx)}
+                  >
+                    <span className="cadence-count-top mono">{count > 0 ? count : '·'}</span>
+                    <div className="cadence-bar-track">
+                      <div
+                        className="cadence-bar-fill"
+                        style={{ height: `${pct}%`, opacity: count === 0 ? 0.22 : 1 }}
+                      />
+                    </div>
+                    <span className="cadence-month mono">{MONTH_SHORT[idx][0]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Filter & View Toolbar */}
+        <div className="toolbar">
+          <div className="toolbar-left">
+            <div className="search-box">
+              <Search size={14} />
+              <input
+                id="archive-search"
+                type="text"
+                placeholder="Filter by title, director, tag, or review..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="toolbar-right">
+            <button
+              type="button"
+              className={`filter-chip ${onlyFavorites ? 'filter-chip--active' : ''}`}
+              onClick={() => setOnlyFavorites((v) => !v)}
+            >
+              <Heart size={13} fill={onlyFavorites ? 'currentColor' : 'none'} />
+              Favorites
+            </button>
+
+            <button
+              type="button"
+              className={`filter-chip ${onlyRewatches ? 'filter-chip--active' : ''}`}
+              onClick={() => setOnlyRewatches((v) => !v)}
+            >
+              <RotateCcw size={13} />
+              Rewatches
+            </button>
+
+            <select
+              aria-label="Sort films"
+              className="select-control"
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+            >
+              <option value="watched-desc">Watched: Newest</option>
+              <option value="watched-asc">Watched: Oldest</option>
+              <option value="rating-desc">Rating: Highest</option>
+              <option value="release-desc">Release Year</option>
+              <option value="title-asc">Title: A–Z</option>
+            </select>
+
+            <div className="segmented" role="group" aria-label="View layout">
+              <button
+                type="button"
+                className={`segmented-btn ${viewMode === 'grid' ? 'segmented-btn--active' : ''}`}
+                onClick={() => setViewMode('grid')}
+              >
+                <Grid size={13} />
+                Posters
+              </button>
+              <button
+                type="button"
+                className={`segmented-btn ${viewMode === 'journal' ? 'segmented-btn--active' : ''}`}
+                onClick={() => setViewMode('journal')}
+              >
+                <List size={13} />
+                Journal
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Main Content */}
+        <main>
+          {loading ? (
+            <div className="empty-state">
+              <p className="empty-copy">Loading your watch archive...</p>
+            </div>
+          ) : visibleLogs.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="empty-title">
+                {selectedYear === 'all'
+                  ? 'Your archive is empty'
+                  : `No films logged in ${selectedYear}`}
+              </h3>
+              <p className="empty-copy">
+                {searchTerm || onlyFavorites || onlyRewatches || selectedMonth !== null
+                  ? 'No entries match your active filters. Try clearing a filter or switching years.'
+                  : 'Log your first film to start tracking your year, or import a Letterboxd CSV in Settings.'}
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setEditingLog(null);
+                  setLogModalOpen(true);
+                }}
+              >
+                <Plus size={15} />
+                Log a Film
+              </button>
+            </div>
+          ) : viewMode === 'grid' ? (
+            <div className="poster-grid">
+              {visibleLogs.map((log) => (
+                <PosterCard key={log.id} log={log} onSelect={setActiveLog} />
+              ))}
+            </div>
+          ) : (
+            <div className="journal-list">
+              {journalGroups.map((group) => (
+                <section key={group.key}>
+                  <div className="journal-group-header">
+                    <h3 className="journal-group-title">{group.label}</h3>
+                    <span className="journal-group-count mono">
+                      {group.items.length} {group.items.length === 1 ? 'film' : 'films'}
+                    </span>
+                  </div>
+                  {group.items.map((log) => (
+                    <button
+                      key={log.id}
+                      type="button"
+                      className="journal-row"
+                      onClick={() => setActiveLog(log)}
+                    >
+                      <div className="journal-date-col">
+                        <span className="journal-day mono">{formatShortDate(log.watchedDate)}</span>
+                        <span className="journal-year-small mono">{log.watchedYear}</span>
+                      </div>
+
+                      <div className="journal-thumb">
+                        {log.posterUrl ? (
+                          <img src={log.posterUrl} alt="" loading="lazy" />
+                        ) : (
+                          <span>{log.title.slice(0, 1).toUpperCase()}</span>
+                        )}
+                      </div>
+
+                      <div className="journal-body">
+                        <div className="journal-title-line">
+                          <span className="journal-title">{log.title}</span>
+                          {log.releaseYear > 0 && (
+                            <span className="journal-release mono">{log.releaseYear}</span>
+                          )}
+                        </div>
+                        {log.director && <div className="journal-director">{log.director}</div>}
+                        {log.review && <p className="journal-review-excerpt">{log.review}</p>}
+                        {log.tags.length > 0 && (
+                          <div className="journal-tags">
+                            {log.tags.map((t) => (
+                              <span key={t} className="tag-pill tag-pill--tag">
+                                #{t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="journal-right">
+                        <StarDisplay rating={log.rating} size={13} />
+                        <div className="journal-flags">
+                          {log.liked && (
+                            <Heart size={13} className="flag-liked" fill="currentColor" />
+                          )}
+                          {log.rewatch && <RotateCcw size={13} />}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </section>
+              ))}
+            </div>
+          )}
+        </main>
+
+        {logModalOpen && (
+          <LogMovieModal
+            existingLog={editingLog}
+            hasTmdbConfigured={hasTmdbConfigured}
+            onClose={() => {
+              setLogModalOpen(false);
+              setEditingLog(null);
+            }}
+            onSave={handleSaveMovie}
+          />
+        )}
+
+        {activeLog && (
+          <FilmDetailModal
+            log={activeLog}
+            onClose={() => setActiveLog(null)}
+            onEdit={(logToEdit) => {
+              setEditingLog(logToEdit);
+              setLogModalOpen(true);
+            }}
+            onDelete={handleDeleteMovie}
+          />
+        )}
+
+        {settingsOpen && (
+          <SettingsModal
+            settings={settings}
+            logs={logs}
+            onClose={() => setSettingsOpen(false)}
+            onSaveSettings={handleSaveSettings}
+            onImportDrafts={handleImportDrafts}
+          />
+        )}
+      </div>
+    </>
   );
 }

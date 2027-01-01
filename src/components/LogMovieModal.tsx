@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Film, Heart, Loader2, PenLine, RotateCcw, Search, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Film,
+  Heart,
+  Loader2,
+  PenLine,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
 import type { MovieLog, MovieLogDraft, SearchMovieResult } from '../types';
 import { fetchTmdbDetails, searchMoviesCatalog } from '../services/movieService';
 import { extractWatchedYear, getTodayIso } from '../utils/format';
@@ -41,6 +51,7 @@ export function LogMovieModal({
 }: LogMovieModalProps) {
   const isEditing = Boolean(existingLog);
   const [step, setStep] = useState<'search' | 'details'>(isEditing ? 'details' : 'search');
+  const [showMetadata, setShowMetadata] = useState(isEditing);
   const [queryText, setQueryText] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchWarning, setSearchWarning] = useState('');
@@ -106,7 +117,7 @@ export function LogMovieModal({
       } finally {
         setSearching(false);
       }
-    }, 280);
+    }, 260);
 
     return () => {
       window.clearTimeout(timer);
@@ -137,6 +148,7 @@ export function LogMovieModal({
       genres: enriched.genres,
       tmdbId: enriched.tmdbId,
     }));
+    setShowMetadata(false);
     setStep('details');
   }
 
@@ -183,10 +195,10 @@ export function LogMovieModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel">
+      <div className="modal-panel modal-panel--wide">
         <div className="modal-header">
           <h2 id="log-modal-title" className="modal-title">
-            {isEditing ? 'Edit Watch Entry' : step === 'search' ? 'Log a Film' : 'Watch Details'}
+            {isEditing ? 'Edit Watch Entry' : step === 'search' ? 'Log a Film' : 'Record Viewing'}
           </h2>
           <button
             type="button"
@@ -201,24 +213,29 @@ export function LogMovieModal({
         {step === 'search' ? (
           <div className="modal-body">
             <div className="field">
-              <label htmlFor="movie-catalog-search" className="field-label">
-                Search for a movie {hasTmdbConfigured ? '(TMDB connected)' : ''}
+              <label htmlFor="movie-catalog-search" className="sr-only">
+                Search movies
               </label>
-              <div className="search-box" style={{ maxWidth: '100%' }}>
-                <Search size={15} />
+              <div className="picker-search-wrap">
+                <Search size={17} />
                 <input
                   id="movie-catalog-search"
                   ref={searchInputRef}
                   type="text"
-                  placeholder="Type a film title — e.g. Dune, Past Lives, Heat..."
+                  className="picker-search-input"
+                  placeholder={
+                    hasTmdbConfigured
+                      ? 'Search TMDB — e.g. Dune, Past Lives, Heat...'
+                      : 'Search for a film title — e.g. Dune, Past Lives, Heat...'
+                  }
                   value={queryText}
                   onChange={(e) => setQueryText(e.target.value)}
                 />
               </div>
               <span className="field-help">
                 {hasTmdbConfigured
-                  ? 'Auto-fills posters, release year, director, and runtime from TMDB.'
-                  : 'Auto-fills posters, release year, director, and runtime. Add a free TMDB key in Settings anytime for expanded credits.'}
+                  ? 'TMDB connected — select any poster below to auto-fill artwork, backdrop, director, and runtime.'
+                  : 'Select a film below to auto-fill metadata, or add a free TMDB key in Settings for full credits & backdrops.'}
               </span>
             </div>
 
@@ -227,30 +244,28 @@ export function LogMovieModal({
             {(searching || loadingDetail) && (
               <div className="notice-copy">
                 <Loader2 size={15} />
-                <span>{loadingDetail ? 'Fetching film credits...' : 'Searching catalog...'}</span>
+                <span>{loadingDetail ? 'Loading full credits & backdrop...' : 'Searching catalog...'}</span>
               </div>
             )}
 
             {!searching && searchResults.length > 0 && (
-              <div className="search-results-list">
+              <div className="picker-grid">
                 {searchResults.map((item) => (
                   <button
                     key={`${item.source}-${item.externalId}-${item.title}`}
                     type="button"
-                    className="search-result-row"
+                    className="picker-card"
                     onClick={() => handleSelectSearchResult(item)}
                   >
-                    <div className="search-result-poster">
-                      {item.posterUrl ? <img src={item.posterUrl} alt="" /> : <Film size={16} />}
+                    <div className="picker-poster">
+                      {item.posterUrl ? (
+                        <img src={item.posterUrl} alt={`${item.title} poster`} loading="lazy" />
+                      ) : (
+                        <Film size={22} />
+                      )}
                     </div>
-                    <div className="search-result-info">
-                      <div className="search-result-title">{item.title}</div>
-                      <div className="search-result-sub">
-                        <span className="mono">{item.releaseYear || '—'}</span>
-                        {item.director ? ` · ${item.director}` : ''}
-                        {item.runtimeMinutes > 0 ? ` · ${item.runtimeMinutes}m` : ''}
-                      </div>
-                    </div>
+                    <div className="picker-title">{item.title}</div>
+                    <div className="picker-year mono">{item.releaseYear || '—'}</div>
                   </button>
                 ))}
               </div>
@@ -262,7 +277,16 @@ export function LogMovieModal({
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingTop: 8,
+                borderTop: '1px solid var(--border)',
+              }}
+            >
+              <span className="field-help">Can’t find an obscure or short film?</span>
               <button
                 type="button"
                 className="btn"
@@ -271,6 +295,7 @@ export function LogMovieModal({
                     ...prev,
                     title: queryText.trim() || prev.title,
                   }));
+                  setShowMetadata(true);
                   setStep('details');
                 }}
               >
@@ -282,43 +307,46 @@ export function LogMovieModal({
         ) : (
           <form onSubmit={handleSubmit}>
             <div className="modal-body">
-              {!isEditing && (
-                <div className="selected-film-strip">
-                  <div className="search-result-poster">
-                    {draft.posterUrl ? <img src={draft.posterUrl} alt="" /> : <Film size={16} />}
+              {/* Atmospheric Selected Film Strip */}
+              <div className="selected-film-hero">
+                {draft.backdropUrl && (
+                  <img src={draft.backdropUrl} alt="" className="selected-film-hero-bg" />
+                )}
+                <div className="selected-film-hero-inner">
+                  <div className="selected-film-thumb">
+                    {draft.posterUrl ? <img src={draft.posterUrl} alt="" /> : <Film size={18} />}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="search-result-title">{draft.title || 'Manual Entry'}</div>
-                    <div className="search-result-sub">
-                      {draft.releaseYear > 0 ? draft.releaseYear : 'Year optional'}
+                    <div
+                      style={{
+                        fontFamily: 'var(--font-serif)',
+                        fontSize: 26,
+                        lineHeight: 1.08,
+                        color: 'var(--text)',
+                      }}
+                    >
+                      {draft.title || 'Manual Entry'}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'var(--silver)', marginTop: 3 }}>
+                      <span className="mono">{draft.releaseYear > 0 ? draft.releaseYear : 'Year optional'}</span>
                       {draft.director ? ` · ${draft.director}` : ''}
+                      {draft.runtimeMinutes > 0 ? ` · ${draft.runtimeMinutes}m` : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setStep('search')}
-                  >
-                    Change Film
-                  </button>
+                  {!isEditing && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setStep('search')}
+                    >
+                      Change
+                    </button>
+                  )}
                 </div>
-              )}
+              </div>
 
+              {/* Fast Watch Inputs */}
               <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="log-title" className="field-label">
-                    Title *
-                  </label>
-                  <input
-                    id="log-title"
-                    className="input"
-                    required
-                    maxLength={200}
-                    value={draft.title}
-                    onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                    placeholder="Film title"
-                  />
-                </div>
                 <div className="field">
                   <label htmlFor="log-watched-date" className="field-label">
                     Watched Date * (sorts into year archive)
@@ -338,70 +366,16 @@ export function LogMovieModal({
                     }
                   />
                 </div>
-              </div>
 
-              <div className="form-grid-3">
                 <div className="field">
-                  <label htmlFor="log-director" className="field-label">
-                    Director
-                  </label>
-                  <input
-                    id="log-director"
-                    className="input"
-                    maxLength={150}
-                    value={draft.director}
-                    onChange={(e) => setDraft({ ...draft, director: e.target.value })}
-                    placeholder="e.g. Denis Villeneuve"
-                  />
+                  <span className="field-label">Rating</span>
+                  <div style={{ paddingTop: 4 }}>
+                    <StarRatingInput
+                      value={draft.rating}
+                      onChange={(next) => setDraft({ ...draft, rating: next })}
+                    />
+                  </div>
                 </div>
-                <div className="field">
-                  <label htmlFor="log-release-year" className="field-label">
-                    Release Year
-                  </label>
-                  <input
-                    id="log-release-year"
-                    className="input mono"
-                    type="number"
-                    min={1888}
-                    max={2100}
-                    value={draft.releaseYear || ''}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        releaseYear: Number.parseInt(e.target.value, 10) || 0,
-                      })
-                    }
-                    placeholder="2024"
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="log-runtime" className="field-label">
-                    Runtime (min)
-                  </label>
-                  <input
-                    id="log-runtime"
-                    className="input mono"
-                    type="number"
-                    min={0}
-                    max={1500}
-                    value={draft.runtimeMinutes || ''}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        runtimeMinutes: Number.parseInt(e.target.value, 10) || 0,
-                      })
-                    }
-                    placeholder="120"
-                  />
-                </div>
-              </div>
-
-              <div className="field">
-                <span className="field-label">Rating</span>
-                <StarRatingInput
-                  value={draft.rating}
-                  onChange={(next) => setDraft({ ...draft, rating: next })}
-                />
               </div>
 
               <div className="toggle-row">
@@ -433,37 +407,124 @@ export function LogMovieModal({
                   maxLength={5000}
                   value={draft.review}
                   onChange={(e) => setDraft({ ...draft, review: e.target.value })}
-                  placeholder="Write your thoughts, favorite scenes, or who you watched it with..."
+                  placeholder="Write your thoughts, standout moments, or where you saw it..."
                 />
               </div>
 
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="log-tags" className="field-label">
-                    Tags (comma separated)
-                  </label>
-                  <input
-                    id="log-tags"
-                    className="input"
-                    value={tagsInput}
-                    onChange={(e) => setTagsInput(e.target.value)}
-                    placeholder="theater, 35mm, criterion"
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="log-poster" className="field-label">
-                    Poster URL
-                  </label>
-                  <input
-                    id="log-poster"
-                    className="input"
-                    type="url"
-                    maxLength={1000}
-                    value={draft.posterUrl}
-                    onChange={(e) => setDraft({ ...draft, posterUrl: e.target.value })}
-                    placeholder="https://..."
-                  />
-                </div>
+              <div className="field">
+                <label htmlFor="log-tags" className="field-label">
+                  Tags (comma separated)
+                </label>
+                <input
+                  id="log-tags"
+                  className="input"
+                  value={tagsInput}
+                  onChange={(e) => setTagsInput(e.target.value)}
+                  placeholder="theater, 35mm, criterion, with friends"
+                />
+              </div>
+
+              {/* Collapsible Film Metadata */}
+              <div className="collapsible-meta">
+                <button
+                  type="button"
+                  className="collapsible-toggle"
+                  onClick={() => setShowMetadata((v) => !v)}
+                >
+                  {showMetadata ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  {showMetadata ? 'Hide film metadata' : 'Edit film metadata (title, director, poster)'}
+                </button>
+
+                {showMetadata && (
+                  <>
+                    <div className="form-grid-2">
+                      <div className="field">
+                        <label htmlFor="log-title" className="field-label">
+                          Title *
+                        </label>
+                        <input
+                          id="log-title"
+                          className="input"
+                          required
+                          maxLength={200}
+                          value={draft.title}
+                          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                          placeholder="Film title"
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="log-director" className="field-label">
+                          Director
+                        </label>
+                        <input
+                          id="log-director"
+                          className="input"
+                          maxLength={150}
+                          value={draft.director}
+                          onChange={(e) => setDraft({ ...draft, director: e.target.value })}
+                          placeholder="e.g. Denis Villeneuve"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="form-grid-3">
+                      <div className="field">
+                        <label htmlFor="log-release-year" className="field-label">
+                          Release Year
+                        </label>
+                        <input
+                          id="log-release-year"
+                          className="input mono"
+                          type="number"
+                          min={1888}
+                          max={2100}
+                          value={draft.releaseYear || ''}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              releaseYear: Number.parseInt(e.target.value, 10) || 0,
+                            })
+                          }
+                          placeholder="2024"
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="log-runtime" className="field-label">
+                          Runtime (min)
+                        </label>
+                        <input
+                          id="log-runtime"
+                          className="input mono"
+                          type="number"
+                          min={0}
+                          max={1500}
+                          value={draft.runtimeMinutes || ''}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              runtimeMinutes: Number.parseInt(e.target.value, 10) || 0,
+                            })
+                          }
+                          placeholder="120"
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="log-poster" className="field-label">
+                          Poster URL
+                        </label>
+                        <input
+                          id="log-poster"
+                          className="input"
+                          type="url"
+                          maxLength={1000}
+                          value={draft.posterUrl}
+                          onChange={(e) => setDraft({ ...draft, posterUrl: e.target.value })}
+                          placeholder="https://..."
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
 
               {errorMsg && <div className="error-note">{errorMsg}</div>}

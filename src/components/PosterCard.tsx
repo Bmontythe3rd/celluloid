@@ -14,13 +14,12 @@ function getFilmTone(title: string): string {
   for (let i = 0; i < title.length; i++) {
     hash = (hash * 31 + title.charCodeAt(i)) % 360;
   }
-  // Curated warm-charcoal & muted film-stock hues (avoiding purple/violet)
   const palette = [
-    'linear-gradient(160deg, #1E1B18 0%, #121110 100%)',
-    'linear-gradient(160deg, #1A1F1D 0%, #101312 100%)',
-    'linear-gradient(160deg, #211C16 0%, #12100E 100%)',
-    'linear-gradient(160deg, #181D22 0%, #0F1215 100%)',
-    'linear-gradient(160deg, #221919 0%, #130F0F 100%)',
+    'linear-gradient(160deg, #1a1a1f 0%, #0d0d10 100%)',
+    'linear-gradient(160deg, #181a1d 0%, #0c0d0f 100%)',
+    'linear-gradient(160deg, #1d1c1b 0%, #0e0d0d 100%)',
+    'linear-gradient(160deg, #16181c 0%, #0b0c0e 100%)',
+    'linear-gradient(160deg, #1c1a1c 0%, #0e0d0e 100%)',
   ];
   return palette[Math.abs(hash) % palette.length];
 }
@@ -59,23 +58,21 @@ export function PosterCard({ log, onSelect }: PosterCardProps) {
           </div>
         )}
 
-        <div className="poster-badges">
-          {log.rewatch && (
-            <span className="poster-pill" title="Rewatch">
-              <RotateCcw size={11} />
-            </span>
-          )}
-          {log.liked && (
-            <span className="poster-pill poster-pill--liked" title="Favorite">
-              <Heart size={11} fill="currentColor" />
-            </span>
-          )}
+        {/* Resting minimal rating + flags strip */}
+        <div className="poster-resting-bar">
+          <StarDisplay rating={log.rating} size={11.5} />
+          <span className="poster-flags">
+            {log.rewatch && <RotateCcw size={11} />}
+            {log.liked && <Heart size={11} className="poster-flag-liked" fill="currentColor" />}
+          </span>
         </div>
 
-        <div className="poster-overlay">
-          <div className="poster-overlay-row">
+        {/* Rich hover reveal veil */}
+        <div className="poster-hover-veil">
+          {log.review && <p className="poster-hover-review">“{log.review}”</p>}
+          <div className="poster-hover-meta">
             <StarDisplay rating={log.rating} size={12} />
-            <span className="poster-date mono">{formatShortDate(log.watchedDate)}</span>
+            <span className="mono">{formatShortDate(log.watchedDate)}</span>
           </div>
         </div>
       </div>
@@ -85,8 +82,13 @@ export function PosterCard({ log, onSelect }: PosterCardProps) {
           {log.title}
         </div>
         <div className="poster-sub">
-          <span className="mono">{log.releaseYear > 0 ? log.releaseYear : '—'}</span>
-          {log.director && <span className="poster-director">{log.director}</span>}
+          <div className="poster-sub-left">
+            <span className="mono">{log.releaseYear > 0 ? log.releaseYear : '—'}</span>
+            {log.director && <span className="poster-director">· {log.director}</span>}
+          </div>
+          <span className="mono" style={{ flexShrink: 0 }}>
+            {formatShortDate(log.watchedDate)}
+          </span>
         </div>
       </div>
     </button>

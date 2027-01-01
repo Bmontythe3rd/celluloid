@@ -14,7 +14,10 @@ interface FilmDetailModalProps {
 export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailModalProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [imgFailed, setImgFailed] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [backdropFailed, setBackdropFailed] = useState(false);
+
+  const hasBackdrop = Boolean(log.backdropUrl) && !backdropFailed;
 
   async function handleDelete() {
     setDeleting(true);
@@ -36,34 +39,51 @@ export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailMo
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel">
-        <div className="modal-header">
-          <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            {log.watchedYear} ARCHIVE
-          </span>
+      <div className="modal-panel modal-panel--wide">
+        {/* Full-bleed TMDB Backdrop Hero */}
+        <div
+          className={`detail-backdrop-stage ${hasBackdrop ? '' : 'detail-backdrop-stage--no-img'}`}
+        >
+          {hasBackdrop && (
+            <img
+              src={log.backdropUrl}
+              alt=""
+              className="detail-backdrop-img"
+              onError={() => setBackdropFailed(true)}
+            />
+          )}
+          <div className="detail-backdrop-gradient" />
+
+          <span className="detail-archive-pill mono">{log.watchedYear} ARCHIVE</span>
+
           <button
             type="button"
-            className="btn btn-ghost btn-icon"
+            className="detail-close-float"
             onClick={onClose}
             aria-label="Close detail view"
           >
-            <X size={18} />
+            <X size={17} />
           </button>
         </div>
 
-        <div className="detail-hero">
+        {/* Floating Poster + Title Block */}
+        <div
+          className={`detail-content-header ${
+            hasBackdrop ? '' : 'detail-content-header--compact'
+          }`}
+        >
           <div className="detail-poster">
-            {log.posterUrl && !imgFailed ? (
+            {log.posterUrl && !posterFailed ? (
               <img
                 src={log.posterUrl}
                 alt={`${log.title} poster`}
-                onError={() => setImgFailed(true)}
+                onError={() => setPosterFailed(true)}
               />
             ) : (
               <span
                 style={{
                   fontFamily: 'var(--font-serif)',
-                  fontSize: 20,
+                  fontSize: 22,
                   color: 'var(--text-secondary)',
                 }}
               >
@@ -72,7 +92,7 @@ export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailMo
             )}
           </div>
 
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ flex: 1, minWidth: 0, paddingBottom: 4 }}>
             <h2 id="detail-modal-title" className="detail-title">
               {log.title}
             </h2>
@@ -87,57 +107,11 @@ export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailMo
               )}
             </div>
 
-            <div className="detail-meta-row" style={{ marginTop: 14, alignItems: 'center' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Calendar size={13} />
-                Watched {formatLongDate(log.watchedDate)}
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                <StarDisplay rating={log.rating} size={14} />
-                {log.rating > 0 && (
-                  <span className="mono" style={{ color: 'var(--accent)', fontSize: 12 }}>
-                    {formatRatingNumber(log.rating)}
-                  </span>
-                )}
-              </span>
-              {log.liked && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    color: 'var(--crimson)',
-                  }}
-                >
-                  <Heart size={13} fill="currentColor" />
-                  Favorite
-                </span>
-              )}
-              {log.rewatch && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    color: 'var(--accent)',
-                  }}
-                >
-                  <RotateCcw size={13} />
-                  Rewatch
-                </span>
-              )}
-            </div>
-
-            {(log.genres.length > 0 || log.tags.length > 0) && (
-              <div className="journal-tags" style={{ marginTop: 14 }}>
+            {log.genres.length > 0 && (
+              <div className="journal-tags" style={{ marginTop: 12 }}>
                 {log.genres.map((g) => (
                   <span key={`g-${g}`} className="tag-pill">
                     {g}
-                  </span>
-                ))}
-                {log.tags.map((t) => (
-                  <span key={`t-${t}`} className="tag-pill" style={{ color: 'var(--accent)' }}>
-                    #{t}
                   </span>
                 ))}
               </div>
@@ -145,12 +119,67 @@ export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailMo
           </div>
         </div>
 
-        <div className="modal-body">
+        {/* Watch Stamp Strip */}
+        <div className="detail-stamp-bar">
+          <div className="detail-stamp-group">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Calendar size={13} />
+              Watched {formatLongDate(log.watchedDate)}
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <StarDisplay rating={log.rating} size={14} />
+              {log.rating > 0 && (
+                <span className="mono" style={{ color: 'var(--text)', fontSize: 12.5 }}>
+                  {formatRatingNumber(log.rating)}
+                </span>
+              )}
+            </span>
+            {log.liked && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  color: 'var(--crimson)',
+                }}
+              >
+                <Heart size={13} fill="currentColor" />
+                Favorite
+              </span>
+            )}
+            {log.rewatch && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  color: 'var(--silver)',
+                }}
+              >
+                <RotateCcw size={13} />
+                Rewatch
+              </span>
+            )}
+          </div>
+
+          {log.tags.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {log.tags.map((t) => (
+                <span key={`t-${t}`} className="tag-pill tag-pill--tag">
+                  #{t}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Editorial Review Reading Area */}
+        <div className="detail-review-section">
           {log.review ? (
             <p className="detail-review">{log.review}</p>
           ) : (
             <p className="field-help" style={{ margin: 0 }}>
-              No review written for this viewing yet.
+              No review written for this viewing yet. Click Edit Entry to add your thoughts.
             </p>
           )}
         </div>
@@ -189,7 +218,7 @@ export function FilmDetailModal({ log, onClose, onEdit, onDelete }: FilmDetailMo
 
           <button
             type="button"
-            className="btn"
+            className="btn btn-primary"
             onClick={() => {
               onClose();
               onEdit(log);

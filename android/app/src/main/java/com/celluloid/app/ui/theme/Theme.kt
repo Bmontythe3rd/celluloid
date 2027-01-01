@@ -10,19 +10,19 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val ObsidianBg = Color(0xFF0A0B0D)
-val ElevatedSurface = Color(0xFF121419)
-val CardSurface = Color(0xFF181B22)
-val HairlineBorder = Color(0x1AFFFFFF)
-val WarmIvory = Color(0xFFF3EFE8)
-val SecondaryText = Color(0xFFA19D94)
-val MutedText = Color(0xFF69665F)
-val CelluloidAmber = Color(0xFFE0A448)
-val CinemaCrimson = Color(0xFFD96459)
+val ObsidianBg = Color(0xFF080809)
+val ElevatedSurface = Color(0xFF0F0F12)
+val CardSurface = Color(0xFF16161A)
+val HairlineBorder = Color(0x14FFFFFF)
+val WarmIvory = Color(0xFFF5F5F7)
+val SecondaryText = Color(0xFF9C9CA6)
+val MutedText = Color(0xFF5C5C66)
+val CelluloidAmber = Color(0xFFFFFFFF) // Pure monochrome white primary accent
+val CinemaCrimson = Color(0xFFE55353)
 
 private val CelluloidDarkColors = darkColorScheme(
     primary = CelluloidAmber,
-    onPrimary = Color(0xFF110E09),
+    onPrimary = ObsidianBg,
     secondary = WarmIvory,
     onSecondary = ObsidianBg,
     background = ObsidianBg,
@@ -40,8 +40,8 @@ private val CelluloidTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Normal,
-        fontSize = 38.sp,
-        lineHeight = 42.sp,
+        fontSize = 42.sp,
+        lineHeight = 44.sp,
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.Serif,
