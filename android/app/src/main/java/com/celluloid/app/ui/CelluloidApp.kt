@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
@@ -63,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -70,12 +74,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -111,256 +117,296 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
     var showSettings by remember { mutableStateOf(false) }
     var connectInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
 
-    Scaffold(
-        containerColor = ObsidianBg,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ObsidianBg,
-                    titleContentColor = WarmIvory,
-                ),
-                title = {
-                    Text(
-                        text = "Celluloid",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = WarmIvory,
+    // Atmospheric TMDB backdrop from active year (matching web)
+    val heroBackdropUrl = remember(state.yearScopedLogs, state.logs) {
+        state.yearScopedLogs.firstOrNull { it.liked && it.backdropUrl.isNotBlank() }?.backdropUrl
+            ?: state.yearScopedLogs.firstOrNull { it.backdropUrl.isNotBlank() }?.backdropUrl
+            ?: state.logs.firstOrNull { it.backdropUrl.isNotBlank() }?.backdropUrl
+            ?: ""
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
+        if (heroBackdropUrl.isNotBlank()) {
+            Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
+                AsyncImage(
+                    model = heroBackdropUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().alpha(0.24f),
+                )
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                ObsidianBg.copy(alpha = 0.35f),
+                                ObsidianBg.copy(alpha = 0.72f),
+                                ObsidianBg,
+                            )
+                        )
                     )
-                },
-                actions = {
-                    if (state.serverUrl.isNotBlank()) {
-                        IconButton(onClick = { viewModel.refreshArchive() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = SecondaryText)
-                        }
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = SecondaryText)
-                    }
-                },
-            )
-        },
-        floatingActionButton = {
-            if (state.connected) {
-                FloatingActionButton(
-                    onClick = {
-                        editingLog = null
-                        showLogSheet = true
-                    },
-                    containerColor = CelluloidAmber,
-                    contentColor = ObsidianBg,
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Log film")
-                }
+                )
             }
-        },
-    ) { innerPadding ->
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 112.dp),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = innerPadding.calculateTopPadding() + 4.dp,
-                bottom = innerPadding.calculateBottomPadding() + 88.dp,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            state.errorMessage?.let { err ->
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        color = CinemaCrimson.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, CinemaCrimson.copy(alpha = 0.35f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(err, color = WarmIvory, modifier = Modifier.weight(1f), fontSize = 13.sp)
-                            IconButton(onClick = { viewModel.clearMessage() }) {
-                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = WarmIvory)
+        }
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = ObsidianBg.copy(alpha = 0.72f),
+                        titleContentColor = WarmIvory,
+                    ),
+                    title = {
+                        Text(
+                            text = "Celluloid",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = WarmIvory,
+                        )
+                    },
+                    actions = {
+                        if (state.serverUrl.isNotBlank()) {
+                            IconButton(onClick = { viewModel.refreshArchive() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = SecondaryText)
                             }
                         }
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = SecondaryText)
+                        }
+                    },
+                )
+            },
+            floatingActionButton = {
+                if (state.connected) {
+                    FloatingActionButton(
+                        onClick = {
+                            editingLog = null
+                            showLogSheet = true
+                        },
+                        shape = CircleShape,
+                        containerColor = CelluloidAmber,
+                        contentColor = ObsidianBg,
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Log film")
                     }
                 }
-            }
-
-            if (!state.connected) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        color = ElevatedSurface,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, HairlineBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+            },
+        ) { innerPadding ->
+            // Larger poster-forward 2-column cinema grid on phones (adapts wider on tablets)
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 152.dp),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = innerPadding.calculateTopPadding() + 6.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 92.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                state.errorMessage?.let { err ->
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Surface(
+                            color = CinemaCrimson.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CinemaCrimson.copy(alpha = 0.35f)),
                         ) {
-                            Text(
-                                text = "Connect to Your Server",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = WarmIvory,
-                            )
-                            Text(
-                                text = "Enter your Celluloid server address on Tailscale (for example, http://100.x.y.z:8080 or https://celluloid.your-tailnet.ts.net).",
-                                color = SecondaryText,
-                                fontSize = 13.sp,
-                            )
-                            OutlinedTextField(
-                                value = connectInput,
-                                onValueChange = { connectInput = it },
-                                label = { Text("Tailscale Server URL") },
-                                placeholder = { Text("http://100.x.y.z:8080") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Button(
-                                onClick = { viewModel.connectServer(connectInput) },
-                                enabled = !state.loading,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CelluloidAmber,
-                                    contentColor = ObsidianBg,
-                                ),
-                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (state.loading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = ObsidianBg,
-                                    )
-                                } else {
-                                    Text("Connect", fontWeight = FontWeight.SemiBold)
+                                Text(err, color = WarmIvory, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                                IconButton(onClick = { viewModel.clearMessage() }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = WarmIvory)
                                 }
                             }
                         }
                     }
                 }
-                return@LazyVerticalGrid
-            }
 
-            // Year Rail
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        YearTabChip(
-                            label = "All Years",
-                            count = state.logs.size,
-                            selected = state.selectedYear == null,
-                            onClick = { viewModel.selectYear(null) },
-                        )
-                    }
-                    items(state.yearCounts) { (year, count) ->
-                        YearTabChip(
-                            label = year.toString(),
-                            count = count,
-                            selected = state.selectedYear == year,
-                            onClick = { viewModel.selectYear(year) },
-                        )
-                    }
-                }
-            }
-
-            // Yearly Summary Card
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                YearlySummaryCard(
-                    selectedYear = state.selectedYear,
-                    logs = state.yearScopedLogs,
-                    annualGoal = state.settings.annualGoal,
-                    monthlyCounts = state.monthlyCounts,
-                    selectedMonth = state.selectedMonth,
-                    onToggleMonth = { viewModel.toggleMonth(it) },
-                )
-            }
-
-            // Search & Filter Controls
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = { viewModel.setSearchQuery(it) },
-                        placeholder = { Text("Filter by title, director, or review...", color = MutedText) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MutedText) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = state.onlyFavorites,
-                                onClick = { viewModel.toggleFavorites() },
-                                label = { Text("Favorites", fontSize = 12.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CelluloidAmber.copy(alpha = 0.16f),
-                                    selectedLabelColor = CelluloidAmber,
-                                ),
-                            )
-                            FilterChip(
-                                selected = state.onlyRewatches,
-                                onClick = { viewModel.toggleRewatches() },
-                                label = { Text("Rewatches", fontSize = 12.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CelluloidAmber.copy(alpha = 0.16f),
-                                    selectedLabelColor = CelluloidAmber,
-                                ),
-                            )
-                        }
-                        Row {
-                            IconButton(onClick = { viewModel.setLayout(ViewLayout.GRID) }) {
-                                Icon(
-                                    Icons.Default.GridView,
-                                    contentDescription = "Poster Grid",
-                                    tint = if (state.viewLayout == ViewLayout.GRID) CelluloidAmber else MutedText,
+                if (!state.connected) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Surface(
+                            color = ElevatedSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(22.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Text(
+                                    text = "Connect to Your Server",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = WarmIvory,
                                 )
-                            }
-                            IconButton(onClick = { viewModel.setLayout(ViewLayout.JOURNAL) }) {
-                                Icon(
-                                    Icons.Default.ViewList,
-                                    contentDescription = "Journal View",
-                                    tint = if (state.viewLayout == ViewLayout.JOURNAL) CelluloidAmber else MutedText,
+                                Text(
+                                    text = "Enter your Celluloid server address on Tailscale (for example, http://100.x.y.z:8080 or https://celluloid.your-tailnet.ts.net).",
+                                    color = SecondaryText,
+                                    fontSize = 13.sp,
                                 )
+                                OutlinedTextField(
+                                    value = connectInput,
+                                    onValueChange = { connectInput = it },
+                                    label = { Text("Tailscale Server URL") },
+                                    placeholder = { Text("http://100.x.y.z:8080") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Button(
+                                    onClick = { viewModel.connectServer(connectInput) },
+                                    enabled = !state.loading,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CelluloidAmber,
+                                        contentColor = ObsidianBg,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                ) {
+                                    if (state.loading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = ObsidianBg,
+                                        )
+                                    } else {
+                                        Text("Connect", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                             }
                         }
                     }
+                    return@LazyVerticalGrid
                 }
-            }
 
-            if (state.visibleLogs.isEmpty()) {
+                // Editorial Underline Year Rail
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = state.selectedYear?.let { "No films logged in $it" } ?: "Your archive is empty",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = WarmIvory,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "Tap + to log a film and start tracking your year.",
-                                color = SecondaryText,
-                                fontSize = 13.sp,
-                            )
+                    Column {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                UnderlineYearTab(
+                                    label = "All Years",
+                                    count = state.logs.size,
+                                    selected = state.selectedYear == null,
+                                    onClick = { viewModel.selectYear(null) },
+                                )
+                            }
+                            items(state.yearCounts) { (year, count) ->
+                                UnderlineYearTab(
+                                    label = year.toString(),
+                                    count = count,
+                                    selected = state.selectedYear == year,
+                                    onClick = { viewModel.selectYear(year) },
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = HairlineBorder)
+                    }
+                }
+
+                // Unboxed Editorial Yearly Summary
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    UnboxedYearlySummary(
+                        selectedYear = state.selectedYear,
+                        logs = state.yearScopedLogs,
+                        annualGoal = state.settings.annualGoal,
+                        monthlyCounts = state.monthlyCounts,
+                        selectedMonth = state.selectedMonth,
+                        onToggleMonth = { viewModel.toggleMonth(it) },
+                    )
+                }
+
+                // Pill Search & Filter Controls
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = state.searchQuery,
+                            onValueChange = { viewModel.setSearchQuery(it) },
+                            placeholder = { Text("Filter by title, director, or review...", color = MutedText) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MutedText) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = CircleShape,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = state.onlyFavorites,
+                                    onClick = { viewModel.toggleFavorites() },
+                                    shape = CircleShape,
+                                    label = { Text("Favorites", fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CelluloidAmber,
+                                        selectedLabelColor = ObsidianBg,
+                                    ),
+                                )
+                                FilterChip(
+                                    selected = state.onlyRewatches,
+                                    onClick = { viewModel.toggleRewatches() },
+                                    shape = CircleShape,
+                                    label = { Text("Rewatches", fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CelluloidAmber,
+                                        selectedLabelColor = ObsidianBg,
+                                    ),
+                                )
+                            }
+                            Row {
+                                IconButton(onClick = { viewModel.setLayout(ViewLayout.GRID) }) {
+                                    Icon(
+                                        Icons.Default.GridView,
+                                        contentDescription = "Poster Grid",
+                                        tint = if (state.viewLayout == ViewLayout.GRID) WarmIvory else MutedText,
+                                    )
+                                }
+                                IconButton(onClick = { viewModel.setLayout(ViewLayout.JOURNAL) }) {
+                                    Icon(
+                                        Icons.Default.ViewList,
+                                        contentDescription = "Journal View",
+                                        tint = if (state.viewLayout == ViewLayout.JOURNAL) WarmIvory else MutedText,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            } else if (state.viewLayout == ViewLayout.GRID) {
-                items(state.visibleLogs, key = { it.id }) { log ->
-                    PosterGridCard(log = log, onClick = { selectedLog = log })
-                }
-            } else {
-                items(state.visibleLogs, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { log ->
-                    JournalRowCard(log = log, onClick = { selectedLog = log })
+
+                if (state.visibleLogs.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = state.selectedYear?.let { "No films logged in $it" } ?: "Your archive is empty",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = WarmIvory,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Tap + to log a film and start tracking your year.",
+                                    color = SecondaryText,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                    }
+                } else if (state.viewLayout == ViewLayout.GRID) {
+                    items(state.visibleLogs, key = { it.id }) { log ->
+                        PosterGridCard(log = log, onClick = { selectedLog = log })
+                    }
+                } else {
+                    items(state.visibleLogs, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { log ->
+                        JournalRowCard(log = log, onClick = { selectedLog = log })
+                    }
                 }
             }
         }
@@ -407,37 +453,43 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
 }
 
 @Composable
-private fun YearTabChip(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) CardSurface else ElevatedSurface,
-        border = BorderStroke(1.dp, if (selected) CelluloidAmber.copy(alpha = 0.5f) else HairlineBorder),
+private fun UnderlineYearTab(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+            modifier = Modifier.padding(top = 8.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = label,
-                color = if (selected) WarmIvory else SecondaryText,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) WarmIvory else MutedText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
                 fontFamily = FontFamily.Monospace,
             )
             Text(
                 text = count.toString(),
-                color = if (selected) CelluloidAmber else MutedText,
+                color = if (selected) SecondaryText else MutedText,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
             )
         }
+        Box(
+            modifier = Modifier
+                .width(36.dp)
+                .height(2.dp)
+                .background(if (selected) WarmIvory else Color.Transparent),
+        )
     }
 }
 
 @Composable
-private fun YearlySummaryCard(
+private fun UnboxedYearlySummary(
     selectedYear: Int?,
     logs: List<MovieLog>,
     annualGoal: Int,
@@ -452,74 +504,84 @@ private fun YearlySummaryCard(
     val rewatches = logs.count { it.rewatch }
     val maxMonth = (monthlyCounts.maxOrNull() ?: 1).coerceAtLeast(1)
 
-    Surface(
-        color = ElevatedSurface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, HairlineBorder),
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = selectedYear?.toString() ?: "All Time",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = WarmIvory,
-                )
-                Text(
-                    text = "${logs.size} ${if (logs.size == 1) "film" else "films"}",
-                    color = CelluloidAmber,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-            }
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = selectedYear?.toString() ?: "All Time",
+                style = MaterialTheme.typography.displaySmall,
+                fontSize = 54.sp,
+                lineHeight = 52.sp,
+                color = WarmIvory,
+            )
+            Text(
+                text = "${logs.size} ${if (logs.size == 1) "film" else "films"}",
+                color = SecondaryText,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
 
-            if (selectedYear != null && annualGoal > 0) {
-                val progress = (logs.size.toFloat() / annualGoal.toFloat()).coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Annual goal", color = SecondaryText, fontSize = 12.sp)
-                        Text(
-                            "${logs.size} / $annualGoal",
-                            color = SecondaryText,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                        color = CelluloidAmber,
-                        trackColor = Color.White.copy(alpha = 0.08f),
+        if (selectedYear != null && annualGoal > 0) {
+            val progress = (logs.size.toFloat() / annualGoal.toFloat()).coerceIn(0f, 1f)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Annual goal", color = SecondaryText, fontSize = 12.sp)
+                    Text(
+                        "${logs.size} / $annualGoal · ${(progress * 100).toInt()}%",
+                        color = SecondaryText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
                     )
                 }
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                    color = WarmIvory,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                )
             }
+        }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            MetricStat("AVG", Formatters.formatRating(avgRating))
+            MetricStat("TIME", Formatters.formatRuntime(totalMinutes))
+            MetricStat("FAVS", favorites.toString())
+            MetricStat("REWATCH", rewatches.toString())
+        }
+
+        // Sleek 12-Month Cadence Bars with counts above active months
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                MetricStat("AVG", Formatters.formatRating(avgRating))
-                MetricStat("TIME", Formatters.formatRuntime(totalMinutes))
-                MetricStat("FAVS", favorites.toString())
-                MetricStat("REWATCH", rewatches.toString())
+                Text("MONTHLY CADENCE", color = MutedText, fontSize = 10.sp, letterSpacing = 1.sp)
+                Text(
+                    if (selectedMonth != null) "Tap bar to clear" else "Tap a month to filter",
+                    color = MutedText,
+                    fontSize = 11.sp,
+                )
             }
-
-            HorizontalDivider(color = HairlineBorder)
-
             Row(
-                modifier = Modifier.fillMaxWidth().height(64.dp),
+                modifier = Modifier.fillMaxWidth().height(78.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 monthlyCounts.forEachIndexed { idx, count ->
-                    val fraction = if (count == 0) 0.08f else (count.toFloat() / maxMonth.toFloat()).coerceAtLeast(0.18f)
+                    val fraction = if (count == 0) 0.08f else (count.toFloat() / maxMonth.toFloat()).coerceAtLeast(0.2f)
                     val isSelected = selectedMonth == idx
                     Column(
                         modifier = Modifier
@@ -529,47 +591,54 @@ private fun YearlySummaryCard(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Bottom,
                     ) {
+                        Text(
+                            text = if (count > 0) count.toString() else "",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (isSelected) WarmIvory else MutedText,
+                        )
+                        Spacer(Modifier.height(3.dp))
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.White.copy(alpha = 0.03f)),
+                                .weight(1f),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .fillMaxWidth(0.82f)
                                     .fillMaxHeight(fraction)
-                                    .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                    .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
                                     .background(
                                         when {
-                                            isSelected -> CelluloidAmber
-                                            count > 0 -> CelluloidAmber.copy(alpha = 0.45f)
+                                            isSelected -> WarmIvory
+                                            count > 0 -> Color.White.copy(alpha = 0.28f)
                                             else -> Color.White.copy(alpha = 0.08f)
                                         }
                                     )
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             text = Formatters.MONTHS_SHORT[idx],
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = if (isSelected) CelluloidAmber else MutedText,
+                            color = if (isSelected) WarmIvory else MutedText,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     }
                 }
             }
         }
+        HorizontalDivider(color = HairlineBorder)
     }
 }
 
 @Composable
 private fun MetricStat(label: String, value: String) {
     Column {
-        Text(value, color = WarmIvory, fontFamily = FontFamily.Monospace, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Text(label, color = MutedText, fontSize = 10.sp, letterSpacing = 0.8.sp)
+        Text(value, color = WarmIvory, fontFamily = FontFamily.Monospace, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = MutedText, fontSize = 10.sp, letterSpacing = 1.sp)
     }
 }
 
@@ -580,9 +649,9 @@ private fun PosterGridCard(log: MovieLog, onClick: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(CardSurface)
-                .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp)),
+                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp)),
         ) {
             if (log.posterUrl.isNotBlank()) {
                 AsyncImage(
@@ -593,26 +662,36 @@ private fun PosterGridCard(log: MovieLog, onClick: () -> Unit) {
                 )
             } else {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(10.dp),
+                    modifier = Modifier.fillMaxSize().padding(14.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
                     if (log.releaseYear > 0) {
                         Text(
                             log.releaseYear.toString(),
-                            color = CelluloidAmber,
+                            color = SecondaryText,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                         )
                     }
                     Text(
                         log.title,
                         fontFamily = FontFamily.Serif,
                         color = WarmIvory,
-                        fontSize = 17.sp,
-                        lineHeight = 19.sp,
+                        fontSize = 21.sp,
+                        lineHeight = 23.sp,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (log.director.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            log.director,
+                            color = MutedText,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -622,66 +701,80 @@ private fun PosterGridCard(log: MovieLog, onClick: () -> Unit) {
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0xE80A0B0D))
+                            colors = listOf(Color.Transparent, Color(0xEC080809))
                         )
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StarRow(rating = log.rating, starSize = 11)
-                    if (log.liked) {
-                        Icon(
-                            Icons.Default.Favorite,
-                            contentDescription = "Favorite",
-                            tint = CinemaCrimson,
-                            modifier = Modifier.size(12.dp),
-                        )
+                    StarRow(rating = log.rating, starSize = 12)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (log.rewatch) {
+                            Icon(
+                                Icons.Default.Replay,
+                                contentDescription = "Rewatch",
+                                tint = SecondaryText,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                        if (log.liked) {
+                            Icon(
+                                Icons.Default.Favorite,
+                                contentDescription = "Favorite",
+                                tint = CinemaCrimson,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = log.title,
             color = WarmIvory,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = log.watchedDate,
+            text = buildString {
+                if (log.releaseYear > 0) append("${log.releaseYear} · ")
+                append(log.watchedDate)
+            },
             color = MutedText,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
 private fun JournalRowCard(log: MovieLog, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = ElevatedSurface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, HairlineBorder),
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Box(
                 modifier = Modifier
-                    .width(46.dp)
-                    .height(68.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(CardSurface),
+                    .width(52.dp)
+                    .height(78.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CardSurface)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (log.posterUrl.isNotBlank()) {
@@ -695,13 +788,13 @@ private fun JournalRowCard(log: MovieLog, onClick: () -> Unit) {
                     Icon(Icons.Default.Movie, contentDescription = null, tint = MutedText)
                 }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(
                         log.title,
                         color = WarmIvory,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (log.releaseYear > 0) {
@@ -719,13 +812,15 @@ private fun JournalRowCard(log: MovieLog, onClick: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StarRow(rating = log.rating, starSize = 13)
                     if (log.liked) Icon(Icons.Default.Favorite, null, tint = CinemaCrimson, modifier = Modifier.size(13.dp))
-                    if (log.rewatch) Icon(Icons.Default.Replay, null, tint = CelluloidAmber, modifier = Modifier.size(13.dp))
+                    if (log.rewatch) Icon(Icons.Default.Replay, null, tint = SecondaryText, modifier = Modifier.size(13.dp))
                 }
                 if (log.review.isNotBlank()) {
-                    Text(log.review, color = SecondaryText, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(log.review, color = SecondaryText, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = HairlineBorder)
     }
 }
 
@@ -742,7 +837,7 @@ private fun StarRow(rating: Double, starSize: Int) {
                 rating >= i - 0.5 -> Icons.Default.StarHalf
                 else -> Icons.Default.StarOutline
             }
-            val tint = if (rating >= i - 0.5) CelluloidAmber else Color.White.copy(alpha = 0.2f)
+            val tint = if (rating >= i - 0.5) WarmIvory else Color.White.copy(alpha = 0.2f)
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(starSize.dp))
         }
     }
@@ -759,6 +854,8 @@ private fun LogFilmSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    var step by remember { mutableStateOf(if (existingLog != null) "details" else "search") }
+    var showMetadata by remember { mutableStateOf(existingLog != null) }
     var searchQuery by remember { mutableStateOf("") }
     var title by remember { mutableStateOf(existingLog?.title ?: "") }
     var director by remember { mutableStateOf(existingLog?.director ?: "") }
@@ -767,7 +864,7 @@ private fun LogFilmSheet(
     var runtimeText by remember { mutableStateOf(existingLog?.runtimeMinutes?.takeIf { it > 0 }?.toString() ?: "") }
     var posterUrl by remember { mutableStateOf(existingLog?.posterUrl ?: "") }
     var backdropUrl by remember { mutableStateOf(existingLog?.backdropUrl ?: "") }
-    var tmdbId by remember { mutableStateOf(existingLog?.tmdbId ?: 0) }
+    var tmdbId by remember { mutableIntStateOf(existingLog?.tmdbId ?: 0) }
     var genres by remember { mutableStateOf(existingLog?.genres ?: emptyList()) }
     var rating by remember { mutableDoubleStateOf(existingLog?.rating ?: 0.0) }
     var liked by remember { mutableStateOf(existingLog?.liked ?: false) }
@@ -785,139 +882,228 @@ private fun LogFilmSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = if (existingLog != null) "Edit Watch Entry" else "Log a Film",
+                text = when {
+                    existingLog != null -> "Edit Watch Entry"
+                    step == "search" -> "Log a Film"
+                    else -> "Record Viewing"
+                },
                 style = MaterialTheme.typography.headlineMedium,
                 color = WarmIvory,
             )
 
-            if (existingLog == null) {
+            if (step == "search") {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = {
                         searchQuery = it
                         viewModel.searchCatalog(it)
                     },
-                    label = { Text("Search movies (auto-fills poster & credits)") },
+                    placeholder = { Text("Search TMDB — e.g. Dune, Past Lives, Heat...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MutedText) },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
+
                 if (state.catalogSearching) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CelluloidAmber)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = WarmIvory)
                         Text("Searching catalog...", color = SecondaryText, fontSize = 12.sp)
                     }
                 }
+
+                // Visual 3-Column Poster Grid Picker (matching web redesign)
                 if (state.catalogResults.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        state.catalogResults.take(5).forEach { result ->
-                            Surface(
-                                onClick = {
-                                    scope.launch {
-                                        val enriched = viewModel.enrichSelection(result)
-                                        title = enriched.title
-                                        director = enriched.director
-                                        releaseYear = enriched.releaseYear.takeIf { it > 0 }?.toString() ?: ""
-                                        runtimeText = enriched.runtimeMinutes.takeIf { it > 0 }?.toString() ?: ""
-                                        posterUrl = enriched.posterUrl
-                                        backdropUrl = enriched.backdropUrl
-                                        tmdbId = enriched.tmdbId
-                                        genres = enriched.genres
-                                        searchQuery = ""
-                                        viewModel.searchCatalog("")
-                                    }
-                                },
-                                color = CardSurface,
-                                shape = RoundedCornerShape(8.dp),
+                    val rows = state.catalogResults.take(9).chunked(3)
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        rows.forEach { rowItems ->
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (result.posterUrl.isNotBlank()) {
-                                        AsyncImage(
-                                            model = result.posterUrl,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(width = 32.dp, height = 48.dp).clip(RoundedCornerShape(4.dp)),
-                                        )
-                                    }
-                                    Column {
-                                        Text(result.title, color = WarmIvory, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                rowItems.forEach { result ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                scope.launch {
+                                                    val enriched = viewModel.enrichSelection(result)
+                                                    title = enriched.title
+                                                    director = enriched.director
+                                                    releaseYear = enriched.releaseYear.takeIf { it > 0 }?.toString() ?: ""
+                                                    runtimeText = enriched.runtimeMinutes.takeIf { it > 0 }?.toString() ?: ""
+                                                    posterUrl = enriched.posterUrl
+                                                    backdropUrl = enriched.backdropUrl
+                                                    tmdbId = enriched.tmdbId
+                                                    genres = enriched.genres
+                                                    showMetadata = false
+                                                    step = "details"
+                                                }
+                                            },
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(2f / 3f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(CardSurface)
+                                                .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (result.posterUrl.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = result.posterUrl,
+                                                    contentDescription = result.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Icon(Icons.Default.Movie, contentDescription = null, tint = MutedText)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(5.dp))
                                         Text(
-                                            "${if (result.releaseYear > 0) result.releaseYear else "—"} ${if (result.director.isNotBlank()) "· ${result.director}" else ""}",
-                                            color = SecondaryText,
+                                            result.title,
+                                            color = WarmIvory,
                                             fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            lineHeight = 15.sp,
+                                        )
+                                        Text(
+                                            if (result.releaseYear > 0) result.releaseYear.toString() else "—",
+                                            color = MutedText,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
                                         )
                                     }
                                 }
+                                repeat(3 - rowItems.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = HairlineBorder)
+                OutlinedButton(
+                    onClick = {
+                        if (searchQuery.isNotBlank() && title.isBlank()) title = searchQuery.trim()
+                        showMetadata = true
+                        step = "details"
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Enter Film Manually", color = WarmIvory)
+                }
+                Spacer(Modifier.height(24.dp))
+                return@Column
+            }
+
+            // Atmospheric Selected Film Strip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CardSurface)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp)),
+            ) {
+                if (backdropUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = backdropUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize().alpha(0.22f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(44.dp)
+                            .height(66.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(ElevatedSurface),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (posterUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = posterUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(Icons.Default.Movie, contentDescription = null, tint = MutedText)
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            title.ifBlank { "Manual Entry" },
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontSize = 22.sp,
+                            color = WarmIvory,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            buildString {
+                                append(if (releaseYear.isNotBlank()) releaseYear else "Year optional")
+                                if (director.isNotBlank()) append(" · $director")
+                                if (runtimeText.isNotBlank()) append(" · ${runtimeText}m")
+                            },
+                            color = SecondaryText,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (existingLog == null) {
+                        TextButton(onClick = { step = "search" }) {
+                            Text("Change", color = WarmIvory)
                         }
                     }
                 }
             }
 
             OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Title *") },
+                value = watchedDate,
+                onValueChange = { watchedDate = it },
+                label = { Text("Watched Date (YYYY-MM-DD)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = watchedDate,
-                    onValueChange = { watchedDate = it },
-                    label = { Text("Watched Date (YYYY-MM-DD)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1.3f),
-                )
-                OutlinedTextField(
-                    value = releaseYear,
-                    onValueChange = { releaseYear = it },
-                    label = { Text("Year") },
-                    singleLine = true,
-                    modifier = Modifier.weight(0.7f),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = director,
-                    onValueChange = { director = it },
-                    label = { Text("Director") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1.3f),
-                )
-                OutlinedTextField(
-                    value = runtimeText,
-                    onValueChange = { runtimeText = it },
-                    label = { Text("Runtime (m)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(0.7f),
-                )
-            }
 
+            // Half-Star Rating Selector
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Rating: ${if (rating > 0.0) Formatters.formatRating(rating) else "Unrated"}", color = SecondaryText, fontSize = 12.sp)
+                Text(
+                    "Rating: ${if (rating > 0.0) Formatters.formatRating(rating) else "Unrated"}",
+                    color = SecondaryText,
+                    fontSize = 12.sp,
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val steps = listOf(0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0)
-                    items(steps) { step ->
+                    items(steps) { stepVal ->
                         FilterChip(
-                            selected = rating == step,
-                            onClick = { rating = step },
+                            selected = rating == stepVal,
+                            onClick = { rating = stepVal },
+                            shape = CircleShape,
                             label = {
                                 Text(
-                                    if (step == 0.0) "None" else Formatters.formatRating(step),
+                                    if (stepVal == 0.0) "None" else Formatters.formatRating(stepVal),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = CelluloidAmber,
+                                selectedContainerColor = WarmIvory,
                                 selectedLabelColor = ObsidianBg,
                             ),
                         )
@@ -929,11 +1115,13 @@ private fun LogFilmSheet(
                 FilterChip(
                     selected = liked,
                     onClick = { liked = !liked },
+                    shape = CircleShape,
                     label = { Text("Favorite") },
                     leadingIcon = {
                         Icon(
                             if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = null,
+                            tint = if (liked) CinemaCrimson else SecondaryText,
                             modifier = Modifier.size(16.dp),
                         )
                     },
@@ -941,6 +1129,7 @@ private fun LogFilmSheet(
                 FilterChip(
                     selected = rewatch,
                     onClick = { rewatch = !rewatch },
+                    shape = CircleShape,
                     label = { Text("Rewatch") },
                     leadingIcon = {
                         Icon(Icons.Default.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -964,6 +1153,54 @@ private fun LogFilmSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            // Collapsible Film Metadata Drawer
+            TextButton(onClick = { showMetadata = !showMetadata }) {
+                Icon(
+                    if (showMetadata) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = SecondaryText,
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (showMetadata) "Hide film metadata" else "Edit film metadata (title, director, year)",
+                    color = SecondaryText,
+                    fontSize = 12.sp,
+                )
+            }
+
+            if (showMetadata) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = director,
+                        onValueChange = { director = it },
+                        label = { Text("Director") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.3f),
+                    )
+                    OutlinedTextField(
+                        value = releaseYear,
+                        onValueChange = { releaseYear = it },
+                        label = { Text("Year") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.7f),
+                    )
+                }
+                OutlinedTextField(
+                    value = runtimeText,
+                    onValueChange = { runtimeText = it },
+                    label = { Text("Runtime (minutes)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             Button(
                 onClick = {
                     if (title.isBlank()) return@Button
@@ -985,7 +1222,8 @@ private fun LogFilmSheet(
                     )
                     viewModel.saveMovie(existingLog, draft) { onDismiss() }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = CelluloidAmber, contentColor = ObsidianBg),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = WarmIvory, contentColor = ObsidianBg),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
                 Text(
@@ -1006,45 +1244,86 @@ private fun FilmDetailSheet(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = ElevatedSurface) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ElevatedSurface,
+        dragHandle = null,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
-            if (log.backdropUrl.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(150.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CardSurface),
-                ) {
+            // Full-bleed Edge-to-Edge TMDB Backdrop Hero
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (log.backdropUrl.isNotBlank()) 200.dp else 96.dp)
+                    .background(CardSurface),
+            ) {
+                if (log.backdropUrl.isNotBlank()) {
                     AsyncImage(
                         model = log.backdropUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, ElevatedSurface.copy(alpha = 0.88f))
-                                )
-                            )
+                        modifier = Modifier.fillMaxSize().alpha(0.65f),
                     )
                 }
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.25f),
+                                ElevatedSurface.copy(alpha = 0.55f),
+                                ElevatedSurface,
+                            )
+                        )
+                    )
+                )
+                Surface(
+                    color = Color.Black.copy(alpha = 0.6f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+                ) {
+                    Text(
+                        "${log.watchedYear} ARCHIVE",
+                        color = SecondaryText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = WarmIvory)
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+
+            // Floating Overlapping Poster + Title Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(y = (-42).dp)
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
                 Box(
                     modifier = Modifier
-                        .width(86.dp)
+                        .width(102.dp)
                         .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(CardSurface),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CardSurface)
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (log.posterUrl.isNotBlank()) {
@@ -1059,46 +1338,112 @@ private fun FilmDetailSheet(
                     }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(log.title, style = MaterialTheme.typography.headlineMedium, color = WarmIvory)
+                    Text(
+                        log.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontSize = 28.sp,
+                        lineHeight = 30.sp,
+                        color = WarmIvory,
+                    )
                     Text(
                         buildString {
-                            if (log.releaseYear > 0) append("${log.releaseYear} · ")
-                            if (log.director.isNotBlank()) append(log.director)
+                            if (log.releaseYear > 0) append("${log.releaseYear}")
+                            if (log.director.isNotBlank()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(log.director)
+                            }
+                            if (log.runtimeMinutes > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append(Formatters.formatRuntime(log.runtimeMinutes))
+                            }
                         },
                         color = SecondaryText,
                         fontSize = 13.sp,
                     )
-                    Text("Watched ${log.watchedDate}", color = MutedText, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(y = (-24).dp)
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // Watch Stamp Strip
+                HorizontalDivider(color = HairlineBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Watched ${log.watchedDate}",
+                        color = SecondaryText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StarRow(rating = log.rating, starSize = 16)
                         if (log.liked) Icon(Icons.Default.Favorite, null, tint = CinemaCrimson, modifier = Modifier.size(15.dp))
-                        if (log.rewatch) Icon(Icons.Default.Replay, null, tint = CelluloidAmber, modifier = Modifier.size(15.dp))
+                        if (log.rewatch) Icon(Icons.Default.Replay, null, tint = SecondaryText, modifier = Modifier.size(15.dp))
                     }
                 }
-            }
-
-            if (log.review.isNotBlank()) {
                 HorizontalDivider(color = HairlineBorder)
-                Text(log.review, color = WarmIvory, fontSize = 14.sp, lineHeight = 22.sp)
-            }
 
-            HorizontalDivider(color = HairlineBorder)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                OutlinedButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = null, tint = CinemaCrimson, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Delete", color = CinemaCrimson)
+                if (log.review.isNotBlank()) {
+                    Text(
+                        log.review,
+                        color = WarmIvory.copy(alpha = 0.92f),
+                        fontSize = 15.sp,
+                        lineHeight = 25.sp,
+                    )
+                } else {
+                    Text(
+                        "No review written for this viewing yet.",
+                        color = MutedText,
+                        fontSize = 13.sp,
+                    )
                 }
-                Button(
-                    onClick = onEdit,
-                    colors = ButtonDefaults.buttonColors(containerColor = CelluloidAmber, contentColor = ObsidianBg),
-                ) {
-                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Edit")
+
+                if (log.tags.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(log.tags) { tag ->
+                            Surface(
+                                color = CardSurface,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, HairlineBorder),
+                            ) {
+                                Text(
+                                    "#$tag",
+                                    color = SecondaryText,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
                 }
+
+                HorizontalDivider(color = HairlineBorder)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                        Icon(Icons.Default.Delete, contentDescription = null, tint = CinemaCrimson, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Delete", color = CinemaCrimson)
+                    }
+                    Button(
+                        onClick = onEdit,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = WarmIvory, contentColor = ObsidianBg),
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Edit Entry", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -1157,7 +1502,8 @@ private fun SettingsSheet(
             )
             Button(
                 onClick = { onSave(serverUrl, goalText.toIntOrNull() ?: 52, tmdbKey) },
-                colors = ButtonDefaults.buttonColors(containerColor = CelluloidAmber, contentColor = ObsidianBg),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = WarmIvory, contentColor = ObsidianBg),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
                 Text("Save & Sync", fontWeight = FontWeight.SemiBold)
