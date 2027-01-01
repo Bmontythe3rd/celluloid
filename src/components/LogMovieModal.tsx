@@ -29,6 +29,7 @@ import {
   searchMoviesCatalog,
 } from '../services/movieService';
 import { extractWatchedYear, getTodayIso } from '../utils/format';
+import { DatePickerField } from './DatePickerField';
 import { StarRatingInput } from './StarRating';
 
 interface LogMovieModalProps {
@@ -533,18 +534,15 @@ export function LogMovieModal({
                   <label htmlFor="log-watched-date" className="field-label">
                     Watched Date * (sorts into year archive)
                   </label>
-                  <input
+                  <DatePickerField
                     id="log-watched-date"
-                    className="input mono"
-                    type="date"
-                    required
                     value={draft.watchedDate}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        watchedDate: e.target.value,
-                        watchedYear: extractWatchedYear(e.target.value),
-                      })
+                    onChange={(nextIso) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        watchedDate: nextIso,
+                        watchedYear: extractWatchedYear(nextIso),
+                      }))
                     }
                   />
                 </div>

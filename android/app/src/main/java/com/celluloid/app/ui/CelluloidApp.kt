@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -55,6 +56,9 @@ import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -73,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -114,7 +119,11 @@ import com.celluloid.app.ui.theme.ObsidianBg
 import com.celluloid.app.ui.theme.SecondaryText
 import com.celluloid.app.ui.theme.WarmIvory
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1172,13 +1181,143 @@ private fun LogFilmSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = watchedDate,
-                onValueChange = { watchedDate = it },
-                label = { Text("Watched Date (YYYY-MM-DD)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            var showDatePicker by remember { mutableStateOf(false) }
+            val parsedWatchedDate = remember(watchedDate) {
+                runCatching { LocalDate.parse(Formatters.normalizeDate(watchedDate)) }
+                    .getOrElse { LocalDate.now() }
+            }
+            val formattedWatchedDate = remember(parsedWatchedDate) {
+                parsedWatchedDate.format(DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.US))
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Watched Date (sorts into year archive)", color = SecondaryText, fontSize = 12.sp)
+                Surface(
+                    color = CardSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showDatePicker = true },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.CalendarToday,
+                                contentDescription = "Pick watched date",
+                                tint = SecondaryText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                formattedWatchedDate,
+                                color = WarmIvory,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Text(
+                            parsedWatchedDate.toString(),
+                            color = MutedText,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val todayStr = LocalDate.now().toString()
+                    val yesterdayStr = LocalDate.now().minusDays(1).toString()
+                    FilterChip(
+                        selected = watchedDate == todayStr,
+                        onClick = { watchedDate = todayStr },
+                        shape = CircleShape,
+                        label = { Text("Today", fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = WarmIvory,
+                            selectedLabelColor = ObsidianBg,
+                        ),
+                    )
+                    FilterChip(
+                        selected = watchedDate == yesterdayStr,
+                        onClick = { watchedDate = yesterdayStr },
+                        shape = CircleShape,
+                        label = { Text("Yesterday", fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = WarmIvory,
+                            selectedLabelColor = ObsidianBg,
+                        ),
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { showDatePicker = true },
+                        shape = CircleShape,
+                        label = { Text("Open Calendar", fontSize = 12.sp) },
+                    )
+                }
+            }
+
+            if (showDatePicker) {
+                val initialMillis = remember(parsedWatchedDate) {
+                    parsedWatchedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+                }
+                val datePickerState = rememberDatePickerState(
+                    initialSelectedDateMillis = initialMillis,
+                    initialDisplayedMonthMillis = initialMillis,
+                )
+                DatePickerDialog(
+                    onDismissRequest = { showDatePicker = false },
+                    colors = DatePickerDefaults.colors(containerColor = ElevatedSurface),
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                datePickerState.selectedDateMillis?.let { millis ->
+                                    watchedDate = Instant.ofEpochMilli(millis)
+                                        .atZone(ZoneOffset.UTC)
+                                        .toLocalDate()
+                                        .toString()
+                                }
+                                showDatePicker = false
+                            },
+                        ) {
+                            Text("Select", color = WarmIvory, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDatePicker = false }) {
+                            Text("Cancel", color = SecondaryText)
+                        }
+                    },
+                ) {
+                    DatePicker(
+                        state = datePickerState,
+                        colors = DatePickerDefaults.colors(
+                            containerColor = ElevatedSurface,
+                            titleContentColor = SecondaryText,
+                            headlineContentColor = WarmIvory,
+                            weekdayContentColor = MutedText,
+                            subheadContentColor = SecondaryText,
+                            navigationContentColor = WarmIvory,
+                            yearContentColor = SecondaryText,
+                            currentYearContentColor = WarmIvory,
+                            selectedYearContentColor = ObsidianBg,
+                            selectedYearContainerColor = WarmIvory,
+                            dayContentColor = WarmIvory,
+                            selectedDayContentColor = ObsidianBg,
+                            selectedDayContainerColor = WarmIvory,
+                            todayContentColor = WarmIvory,
+                            todayDateBorderColor = WarmIvory,
+                        ),
+                    )
+                }
+            }
 
             // Half-Star Rating Selector
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
