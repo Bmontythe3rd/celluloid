@@ -9,8 +9,15 @@ import {
   RotateCcw,
   Search,
   Settings,
+  ShieldCheck,
   Ticket,
+  Users,
 } from 'lucide-react';
+import {
+  approveAppLogin,
+  fetchAuthStatus,
+  logoutSession,
+} from './services/authService';
 import {
   createMovieLog,
   deleteMovieLog,
@@ -20,7 +27,15 @@ import {
   saveSettings,
   updateMovieLog,
 } from './services/movieService';
-import type { MovieLog, MovieLogDraft, SortMode, UserSettings, ViewMode } from './types';
+import type {
+  AuthStatus,
+  AuthUser,
+  MovieLog,
+  MovieLogDraft,
+  SortMode,
+  UserSettings,
+  ViewMode,
+} from './types';
 import {
   extractWatchedMonth,
   formatRatingNumber,
@@ -34,19 +49,43 @@ import { StarDisplay } from './components/StarRating';
 import { LogMovieModal } from './components/LogMovieModal';
 import { FilmDetailModal } from './components/FilmDetailModal';
 import { SettingsModal } from './components/SettingsModal';
+import { AuthScreen } from './components/AuthScreen';
+import { AccountModal } from './components/AccountModal';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
+function getInitialAppAuthParam(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const val = params.get('appAuth')?.trim();
+    return val || null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [appAuthRequestId, setAppAuthRequestId] = useState<string | null>(() =>
+    getInitialAppAuthParam()
+  );
+  const [appAuthStatus, setAppAuthStatus] = useState<'idle' | 'approving' | 'approved' | 'error'>(
+    'idle'
+  );
+  const [appAuthError, setAppAuthError] = useState('');
+
   const [logs, setLogs] = useState<MovieLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<UserSettings>({
     annualGoal: 52,
     tmdbApiKey: '',
+    hasTmdbConfigured: false,
     hasServerTmdbKey: false,
     hasGoogleMapsKey: false,
     hasSavedGoogleMapsKey: false,
     hasServerGoogleMapsKey: false,
+    allowSelfRegistration: false,
   });
   const [dataError, setDataError] = useState('');
 
@@ -63,10 +102,28 @@ export default function App() {
   const [editingLog, setEditingLog] = useState<MovieLog | null>(null);
   const [activeLog, setActiveLog] = useState<MovieLog | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accountModalTab, setAccountModalTab] = useState<'profile' | 'security' | 'users' | null>(
+    null
+  );
+
+  const currentUser = authStatus?.authenticated ? authStatus.user : null;
+
+  const loadAuth = useCallback(async () => {
+    setAuthLoading(true);
+    try {
+      const status = await fetchAuthStatus();
+      setAuthStatus(status);
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Could not connect to Celluloid server.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
 
   const refreshArchive = useCallback(async () => {
     try {
       setDataError('');
+      setLoading(true);
       const [fetchedLogs, fetchedSettings] = await Promise.all([
         fetchMovieLogs(),
         fetchSettings(),
@@ -74,15 +131,29 @@ export default function App() {
       setLogs(fetchedLogs);
       setSettings(fetchedSettings);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Could not load your movie archive.');
+      const msg = err instanceof Error ? err.message : 'Could not load your movie archive.';
+      if (msg.toLowerCase().includes('authentication required')) {
+        await loadAuth();
+        return;
+      }
+      setDataError(msg);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadAuth]);
 
   useEffect(() => {
-    refreshArchive();
-  }, [refreshArchive]);
+    loadAuth();
+  }, [loadAuth]);
+
+  useEffect(() => {
+    if (currentUser) {
+      refreshArchive();
+    } else {
+      setLogs([]);
+      setLoading(false);
+    }
+  }, [currentUser?.id, refreshArchive]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -94,8 +165,10 @@ export default function App() {
         !(e.target instanceof HTMLInputElement) &&
         !(e.target instanceof HTMLTextAreaElement) &&
         !(e.target instanceof HTMLSelectElement) &&
+        currentUser &&
         !logModalOpen &&
         !settingsOpen &&
+        !accountModalTab &&
         !activeLog
       ) {
         e.preventDefault();
@@ -105,7 +178,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeLog, logModalOpen, settingsOpen]);
+  }, [accountModalTab, activeLog, currentUser, logModalOpen, settingsOpen]);
 
   const yearSummaryList = useMemo(() => {
     const counts = new Map<number, number>();
@@ -239,13 +312,19 @@ export default function App() {
   }
 
   async function handleSaveSettings(next: {
-    annualGoal: number;
-    tmdbApiKey: string;
+    annualGoal?: number;
+    tmdbApiKey?: string;
     googleMapsApiKey?: string;
     clearGoogleMapsApiKey?: boolean;
+    allowSelfRegistration?: boolean;
   }) {
     const updated = await saveSettings(next);
     setSettings(updated);
+    if (next.annualGoal !== undefined && currentUser) {
+      setAuthStatus((prev) =>
+        prev?.user ? { ...prev, user: { ...prev.user, annualGoal: updated.annualGoal } } : prev
+      );
+    }
   }
 
   async function handleImportDrafts(drafts: MovieLogDraft[]): Promise<number> {
@@ -254,12 +333,73 @@ export default function App() {
     return imported;
   }
 
+  function handleAuthenticated(user: AuthUser) {
+    setAuthStatus({
+      needsSetup: false,
+      orphanLogCount: 0,
+      allowSelfRegistration: settings.allowSelfRegistration,
+      authenticated: true,
+      user,
+    });
+  }
+
+  async function handleLogout() {
+    try {
+      await logoutSession();
+    } finally {
+      setLogs([]);
+      setActiveLog(null);
+      setEditingLog(null);
+      setLogModalOpen(false);
+      setSettingsOpen(false);
+      setAccountModalTab(null);
+      await loadAuth();
+    }
+  }
+
+  async function handleApproveAndroidLogin() {
+    if (!appAuthRequestId) return;
+    setAppAuthStatus('approving');
+    setAppAuthError('');
+    try {
+      await approveAppLogin(appAuthRequestId);
+      setAppAuthStatus('approved');
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch (err) {
+      setAppAuthStatus('error');
+      setAppAuthError(err instanceof Error ? err.message : 'Could not approve Android login.');
+    }
+  }
+
+  if (authLoading || !authStatus) {
+    return (
+      <div className="auth-stage">
+        <p className="empty-copy">Connecting to Celluloid...</p>
+      </div>
+    );
+  }
+
+  if (authStatus.needsSetup || !currentUser) {
+    return (
+      <AuthScreen
+        authStatus={authStatus}
+        appAuthRequestId={appAuthRequestId}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
   const showGoalBar = selectedYear !== 'all' && settings.annualGoal > 0;
   const goalPct = showGoalBar
     ? Math.min(100, Math.round((stats.total / settings.annualGoal) * 100))
     : 0;
-  const hasTmdbConfigured = Boolean(settings.tmdbApiKey.trim() || settings.hasServerTmdbKey);
+  const hasTmdbConfigured = Boolean(
+    settings.hasTmdbConfigured || settings.tmdbApiKey.trim() || settings.hasServerTmdbKey
+  );
   const hasGoogleMapsConfigured = Boolean(settings.hasGoogleMapsKey);
+  const userInitial = (currentUser.displayName || currentUser.username || 'U')
+    .slice(0, 1)
+    .toUpperCase();
 
   return (
     <>
@@ -295,6 +435,19 @@ export default function App() {
               <span className="kbd-hint">N</span>
             </button>
 
+            {currentUser.role === 'admin' && (
+              <button
+                id="btn-users"
+                type="button"
+                className="btn btn-icon"
+                title="Manage Users"
+                aria-label="Manage Users"
+                onClick={() => setAccountModalTab('users')}
+              >
+                <Users size={15} />
+              </button>
+            )}
+
             <button
               id="btn-settings"
               type="button"
@@ -305,8 +458,60 @@ export default function App() {
             >
               <Settings size={15} />
             </button>
+
+            <button
+              id="btn-account"
+              type="button"
+              className="profile-pill"
+              title="Profile, 2FA, Passkeys & Security"
+              onClick={() => setAccountModalTab('profile')}
+            >
+              <span className="profile-avatar mono" aria-hidden="true">
+                {userInitial}
+              </span>
+              <span>{currentUser.displayName}</span>
+              {currentUser.has2fa && (
+                <ShieldCheck size={13} style={{ color: 'var(--silver)' }} aria-label="2FA protected" />
+              )}
+            </button>
           </div>
         </header>
+
+        {appAuthRequestId && (
+          <div className="notice-banner" role="region" aria-label="Android App Sign-In">
+            <div className="notice-copy">
+              <ShieldCheck size={16} />
+              <span>
+                {appAuthStatus === 'approved'
+                  ? 'Android app sign-in approved! You can switch back to the Celluloid Android app now.'
+                  : `Authorize the Celluloid Android app to sign in as ${currentUser.displayName} (@${currentUser.username})?`}
+                {appAuthError ? ` ${appAuthError}` : ''}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {appAuthStatus !== 'approved' && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={appAuthStatus === 'approving'}
+                  onClick={handleApproveAndroidLogin}
+                >
+                  {appAuthStatus === 'approving' ? 'Approving...' : 'Approve Android Sign-In'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setAppAuthRequestId(null);
+                  window.history.replaceState({}, '', window.location.pathname);
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {dataError && (
           <div className="notice-banner notice-banner--error" role="alert">
@@ -676,10 +881,30 @@ export default function App() {
         {settingsOpen && (
           <SettingsModal
             settings={settings}
+            isAdmin={currentUser.role === 'admin'}
             logs={logs}
             onClose={() => setSettingsOpen(false)}
             onSaveSettings={handleSaveSettings}
             onImportDrafts={handleImportDrafts}
+          />
+        )}
+
+        {accountModalTab && (
+          <AccountModal
+            currentUser={currentUser}
+            initialTab={accountModalTab}
+            allowSelfRegistration={settings.allowSelfRegistration}
+            onClose={() => setAccountModalTab(null)}
+            onUserUpdated={(updatedUser) => {
+              setAuthStatus((prev) =>
+                prev ? { ...prev, user: updatedUser } : prev
+              );
+              setSettings((prev) => ({ ...prev, annualGoal: updatedUser.annualGoal }));
+            }}
+            onToggleSelfRegistration={async (allow) => {
+              await handleSaveSettings({ allowSelfRegistration: allow });
+            }}
+            onLogout={handleLogout}
           />
         )}
       </div>

@@ -2,16 +2,74 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+} from '@simplewebauthn/server';
+import {
+  clearSessionCookie,
+  createRateLimiter,
+  createTotpEnrollment,
+  extractSessionToken,
+  generateOpaqueToken,
+  generateRecoveryCodes,
+  hashPassword,
+  resolveWebAuthnContext,
+  SESSION_TTL_SECONDS,
+  setSessionCookie,
+  sha256Hex,
+  verifyAndConsumeRecoveryCode,
+  verifyPassword,
+  verifyTotpCode,
+} from './auth.js';
+import {
+  adminDeleteUser,
+  adminUpdateUser,
+  approveAppLoginRequest,
+  consumeAppLoginRequest,
+  consumeAuthChallenge,
+  createAppLoginRequest,
+  createAuthChallenge,
   createMovieLog,
+  createPasskey,
+  createSession,
+  createUser,
   deleteMovieLog,
+  deleteOtherUserSessions,
+  deletePasskey,
+  deleteSessionById,
+  deleteSessionByTokenHash,
+  disableTotp,
+  enableTotp,
+  getAllowSelfRegistration,
+  getAuthChallenge,
   getDatabasePath,
   getEffectiveGoogleMapsKey,
   getEffectiveTmdbKey,
-  getSettings,
+  getOrphanLogCount,
+  getPasskeyById,
+  getSessionWithUser,
+  getUserById,
+  getUserByUsername,
+  getUserRecoveryHashes,
+  getUserSettings,
   importMovieLogs,
   listMovieLogs,
-  saveSettings,
+  listUserPasskeys,
+  listUserSessions,
+  listUsersWithStats,
+  needsInitialSetup,
+  renamePasskey,
+  saveUserSettings,
+  setPendingTotpSecret,
+  toPublicPasskey,
+  toPublicUser,
   updateMovieLog,
+  updatePasskeyUsage,
+  updateRecoveryCodes,
+  updateUserPassword,
+  updateUserProfile,
 } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,6 +81,7 @@ try {
 
 const app = express();
 
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '5mb' }));
 
@@ -33,6 +92,63 @@ const TMDB_IMG_BACKDROP = 'https://image.tmdb.org/t/p/w1280';
 const GOOGLE_PLACES_BASE = 'https://places.googleapis.com/v1';
 const GOOGLE_MAPS_SOLUTION_ID = 'gmp_git_agentskills_v1';
 const PLACE_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
+
+const authRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 25 });
+// Dummy scrypt hash used when username is not found to prevent timing-based user enumeration
+const DUMMY_PASSWORD_HASH = hashPassword('celluloid-dummy-timing-guard-password');
+
+function getClientIp(req) {
+  return (
+    (req.get('x-forwarded-for') || '').split(',')[0].trim() ||
+    req.ip ||
+    req.socket?.remoteAddress ||
+    ''
+  );
+}
+
+function issueUserSession(req, res, userRow) {
+  const rawToken = generateOpaqueToken(32);
+  const tokenHash = sha256Hex(rawToken);
+  createSession({
+    tokenHash,
+    userId: userRow.id,
+    userAgent: req.get('user-agent') || '',
+    ipAddress: getClientIp(req),
+    ttlSeconds: SESSION_TTL_SECONDS,
+  });
+  setSessionCookie(res, req, rawToken);
+  return rawToken;
+}
+
+function attachAuth(req, _res, next) {
+  const rawToken = extractSessionToken(req);
+  if (rawToken) {
+    const tokenHash = sha256Hex(rawToken);
+    const resolved = getSessionWithUser(tokenHash);
+    if (resolved) {
+      req.user = resolved.user;
+      req.session = resolved.session;
+      req.sessionTokenHash = tokenHash;
+    }
+  }
+  next();
+}
+
+function requireAuth(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+  }
+  return next();
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Administrator permission required.' });
+  }
+  return next();
+}
+
+app.use(attachAuth);
 
 function getTmdbAuth(key) {
   const trimmed = typeof key === 'string' ? key.trim() : '';
@@ -107,43 +223,758 @@ async function searchItunesMovies(query) {
   });
 }
 
-// Health check
+// ============================================================================
+// Health & Authentication Status
+// ============================================================================
+
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', app: 'celluloid', storage: 'sqlite' });
+  res.json({
+    status: 'ok',
+    app: 'celluloid',
+    storage: 'sqlite',
+    multiUser: true,
+    needsSetup: needsInitialSetup(),
+  });
 });
 
-// Watch logs CRUD
-app.get('/api/logs', (req, res) => {
+app.get('/api/auth/status', (req, res) => {
+  const setup = needsInitialSetup();
+  res.json({
+    needsSetup: setup,
+    orphanLogCount: setup ? getOrphanLogCount() : 0,
+    allowSelfRegistration: !setup && getAllowSelfRegistration(),
+    authenticated: Boolean(req.user),
+    user: req.user ? toPublicUser(req.user) : null,
+  });
+});
+
+// First-time Owner Admin account setup (automatically claims any existing logs)
+app.post('/api/auth/setup', authRateLimit, (req, res) => {
+  if (!needsInitialSetup()) {
+    return res.status(409).json({ error: 'Initial setup is already complete. Please sign in.' });
+  }
+  try {
+    const passwordHash = hashPassword(req.body?.password);
+    const { user, claimedLogs } = createUser({
+      username: req.body?.username,
+      displayName: req.body?.displayName,
+      bio: req.body?.bio || '',
+      passwordHash,
+      role: 'admin',
+      claimOrphanLogs: true,
+    });
+    const token = issueUserSession(req, res, user);
+    return res.status(201).json({
+      user: toPublicUser(user),
+      token,
+      claimedLogs,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Setup failed.' });
+  }
+});
+
+// Optional self-registration (only when enabled by an admin)
+app.post('/api/auth/register', authRateLimit, (req, res) => {
+  if (needsInitialSetup()) {
+    return res.status(400).json({ error: 'Initial owner setup must be completed first.' });
+  }
+  if (!getAllowSelfRegistration()) {
+    return res.status(403).json({
+      error: 'Self-registration is disabled on this server. Ask an administrator to create your account.',
+    });
+  }
+  try {
+    const passwordHash = hashPassword(req.body?.password);
+    const { user } = createUser({
+      username: req.body?.username,
+      displayName: req.body?.displayName,
+      bio: req.body?.bio || '',
+      passwordHash,
+      role: 'member',
+      claimOrphanLogs: false,
+    });
+    const token = issueUserSession(req, res, user);
+    return res.status(201).json({
+      user: toPublicUser(user),
+      token,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Registration failed.' });
+  }
+});
+
+// Password login (step 1 — triggers 2FA if user has TOTP or Passkey/FIDO2 keys enabled)
+app.post('/api/auth/login', authRateLimit, (req, res) => {
+  const username = String(req.body?.username ?? '').trim().toLowerCase();
+  const password = String(req.body?.password ?? '');
+  if (!username || !password) {
+    return res.status(400).json({ error: 'Username and password are required.' });
+  }
+
+  const user = getUserByUsername(username);
+  if (!user) {
+    verifyPassword(password, DUMMY_PASSWORD_HASH);
+    return res.status(401).json({ error: 'Invalid username or password.' });
+  }
+  if (user.disabled) {
+    return res.status(403).json({ error: 'This account has been disabled by an administrator.' });
+  }
+
+  const valid = verifyPassword(password, user.password_hash);
+  if (!valid) {
+    return res.status(401).json({ error: 'Invalid username or password.' });
+  }
+
+  const keys = listUserPasskeys(user.id);
+  const hasTotp = Boolean(user.totp_enabled && user.totp_secret);
+  const hasWebAuthn = keys.length > 0;
+
+  if (hasTotp || hasWebAuthn) {
+    const { id: challengeId } = createAuthChallenge({
+      kind: 'login_2fa',
+      userId: user.id,
+      challenge: generateOpaqueToken(24),
+      meta: { hasTotp, hasWebAuthn },
+      ttlSeconds: 300,
+    });
+    return res.json({
+      requires2fa: true,
+      challengeId,
+      methods: {
+        totp: hasTotp,
+        webauthn: hasWebAuthn,
+      },
+      user: {
+        username: user.username,
+        displayName: user.display_name,
+      },
+    });
+  }
+
+  const token = issueUserSession(req, res, user);
+  return res.json({
+    requires2fa: false,
+    user: toPublicUser(user),
+    token,
+  });
+});
+
+// Password login step 2A: TOTP 6-digit code OR single-use Recovery Code
+app.post('/api/auth/login/totp', authRateLimit, (req, res) => {
+  const challengeId = String(req.body?.challengeId ?? '').trim();
+  const code = String(req.body?.code ?? '').trim();
+  if (!challengeId || !code) {
+    return res.status(400).json({ error: 'Verification code is required.' });
+  }
+
+  const challenge = getAuthChallenge(challengeId);
+  if (!challenge || challenge.kind !== 'login_2fa') {
+    return res.status(400).json({ error: 'Login challenge expired. Please sign in again.' });
+  }
+
+  const user = getUserById(challenge.userId);
+  if (!user || user.disabled || !user.totp_enabled || !user.totp_secret) {
+    return res.status(401).json({ error: 'Two-factor verification unavailable for this account.' });
+  }
+
+  let usedRecoveryCode = false;
+  let valid = verifyTotpCode(user.totp_secret, code);
+  if (!valid) {
+    const hashes = getUserRecoveryHashes(user);
+    const recovery = verifyAndConsumeRecoveryCode(code, hashes);
+    if (recovery.matched) {
+      valid = true;
+      usedRecoveryCode = true;
+      updateRecoveryCodes(user.id, recovery.remainingHashes);
+    }
+  }
+
+  if (!valid) {
+    return res.status(401).json({ error: 'Invalid authenticator or recovery code.' });
+  }
+
+  consumeAuthChallenge(challengeId);
+  const refreshedUser = getUserById(user.id);
+  const token = issueUserSession(req, res, refreshedUser);
+  return res.json({
+    user: toPublicUser(refreshedUser),
+    token,
+    usedRecoveryCode,
+  });
+});
+
+// Password login step 2B: FIDO2 Security Key / Passkey as Second Factor
+app.post('/api/auth/webauthn/2fa/options', authRateLimit, async (req, res) => {
+  const challengeId = String(req.body?.challengeId ?? '').trim();
+  const loginChallenge = getAuthChallenge(challengeId);
+  if (!loginChallenge || loginChallenge.kind !== 'login_2fa') {
+    return res.status(400).json({ error: 'Login challenge expired. Please sign in again.' });
+  }
+  const user = getUserById(loginChallenge.userId);
+  if (!user || user.disabled) {
+    return res.status(401).json({ error: 'Account unavailable.' });
+  }
+  const keys = listUserPasskeys(user.id);
+  if (keys.length === 0) {
+    return res.status(400).json({ error: 'No passkeys or FIDO2 keys registered on this account.' });
+  }
+
+  try {
+    const ctx = resolveWebAuthnContext(req);
+    const options = await generateAuthenticationOptions({
+      rpID: ctx.rpID,
+      userVerification: 'preferred',
+      allowCredentials: keys.map((k) => ({
+        id: k.id,
+        transports: k.transports,
+      })),
+    });
+    const { id: webauthnChallengeId } = createAuthChallenge({
+      kind: 'webauthn_2fa',
+      userId: user.id,
+      challenge: options.challenge,
+      meta: { loginChallengeId: challengeId, rpID: ctx.rpID, origin: ctx.origin },
+      ttlSeconds: 300,
+    });
+    return res.json({ options, webauthnChallengeId });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not start FIDO2 verification.',
+    });
+  }
+});
+
+app.post('/api/auth/webauthn/2fa/verify', authRateLimit, async (req, res) => {
+  const challengeId = String(req.body?.challengeId ?? '').trim();
+  const webauthnChallengeId = String(req.body?.webauthnChallengeId ?? '').trim();
+  const response = req.body?.response;
+
+  const loginChallenge = getAuthChallenge(challengeId);
+  const waChallenge = consumeAuthChallenge(webauthnChallengeId);
+  if (
+    !loginChallenge ||
+    loginChallenge.kind !== 'login_2fa' ||
+    !waChallenge ||
+    waChallenge.kind !== 'webauthn_2fa' ||
+    waChallenge.meta?.loginChallengeId !== challengeId ||
+    !response?.id
+  ) {
+    return res.status(400).json({ error: 'Security key challenge expired. Please try again.' });
+  }
+
+  const passkey = getPasskeyById(response.id);
+  if (!passkey || passkey.userId !== loginChallenge.userId) {
+    return res.status(401).json({ error: 'Security key is not registered to this account.' });
+  }
+
+  const user = getUserById(passkey.userId);
+  if (!user || user.disabled) {
+    return res.status(403).json({ error: 'Account is disabled.' });
+  }
+
+  try {
+    const verification = await verifyAuthenticationResponse({
+      response,
+      expectedChallenge: waChallenge.challenge,
+      expectedOrigin: waChallenge.meta.origin,
+      expectedRPID: waChallenge.meta.rpID,
+      requireUserVerification: false,
+      credential: {
+        id: passkey.id,
+        publicKey: new Uint8Array(Buffer.from(passkey.publicKey, 'base64url')),
+        counter: passkey.counter,
+        transports: passkey.transports,
+      },
+    });
+
+    if (!verification.verified) {
+      return res.status(401).json({ error: 'Security key verification failed.' });
+    }
+
+    updatePasskeyUsage(
+      passkey.id,
+      verification.authenticationInfo.newCounter,
+      verification.authenticationInfo.credentialBackedUp
+    );
+    consumeAuthChallenge(challengeId);
+    const token = issueUserSession(req, res, user);
+    return res.json({ user: toPublicUser(user), token });
+  } catch (err) {
+    return res.status(401).json({
+      error: err instanceof Error ? err.message : 'Security key verification failed.',
+    });
+  }
+});
+
+// Passwordless Passkey / FIDO2 Security Key Sign-In
+app.post('/api/auth/webauthn/login/options', authRateLimit, async (req, res) => {
+  const rawUsername = String(req.body?.username ?? '').trim().toLowerCase();
+  let allowCredentials = [];
+  let userId = '';
+
+  if (rawUsername) {
+    const user = getUserByUsername(rawUsername);
+    if (!user || user.disabled) {
+      return res.status(404).json({ error: 'No active account found with that username.' });
+    }
+    const keys = listUserPasskeys(user.id);
+    if (keys.length === 0) {
+      return res.status(400).json({
+        error: 'That account has no passkeys or FIDO2 security keys registered yet.',
+      });
+    }
+    userId = user.id;
+    allowCredentials = keys.map((k) => ({
+      id: k.id,
+      transports: k.transports,
+    }));
+  }
+
+  try {
+    const ctx = resolveWebAuthnContext(req);
+    const options = await generateAuthenticationOptions({
+      rpID: ctx.rpID,
+      userVerification: 'preferred',
+      ...(allowCredentials.length > 0 ? { allowCredentials } : {}),
+    });
+    const { id: challengeId } = createAuthChallenge({
+      kind: 'webauthn_auth',
+      userId,
+      challenge: options.challenge,
+      meta: { rpID: ctx.rpID, origin: ctx.origin },
+      ttlSeconds: 300,
+    });
+    return res.json({ options, challengeId });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not start passkey sign-in.',
+    });
+  }
+});
+
+app.post('/api/auth/webauthn/login/verify', authRateLimit, async (req, res) => {
+  const challengeId = String(req.body?.challengeId ?? '').trim();
+  const response = req.body?.response;
+  const challenge = consumeAuthChallenge(challengeId);
+
+  if (!challenge || challenge.kind !== 'webauthn_auth' || !response?.id) {
+    return res.status(400).json({ error: 'Passkey sign-in expired. Please try again.' });
+  }
+
+  const passkey = getPasskeyById(response.id);
+  if (!passkey) {
+    return res.status(401).json({ error: 'Unrecognized passkey or FIDO2 security key.' });
+  }
+  if (challenge.userId && passkey.userId !== challenge.userId) {
+    return res.status(401).json({ error: 'That key does not belong to the requested account.' });
+  }
+
+  const user = getUserById(passkey.userId);
+  if (!user || user.disabled) {
+    return res.status(403).json({ error: 'This account is disabled.' });
+  }
+
+  try {
+    const verification = await verifyAuthenticationResponse({
+      response,
+      expectedChallenge: challenge.challenge,
+      expectedOrigin: challenge.meta.origin,
+      expectedRPID: challenge.meta.rpID,
+      requireUserVerification: false,
+      credential: {
+        id: passkey.id,
+        publicKey: new Uint8Array(Buffer.from(passkey.publicKey, 'base64url')),
+        counter: passkey.counter,
+        transports: passkey.transports,
+      },
+    });
+
+    if (!verification.verified) {
+      return res.status(401).json({ error: 'Passkey verification failed.' });
+    }
+
+    updatePasskeyUsage(
+      passkey.id,
+      verification.authenticationInfo.newCounter,
+      verification.authenticationInfo.credentialBackedUp
+    );
+    const token = issueUserSession(req, res, user);
+    return res.json({ user: toPublicUser(user), token });
+  } catch (err) {
+    return res.status(401).json({
+      error: err instanceof Error ? err.message : 'Passkey verification failed.',
+    });
+  }
+});
+
+// Android Browser-Handoff Passkey / FIDO2 Sign-In
+app.post('/api/auth/app-login/start', authRateLimit, (_req, res) => {
+  const pollSecret = generateOpaqueToken(32);
+  const { id: requestId, expiresAt } = createAppLoginRequest(sha256Hex(pollSecret), 600);
+  res.status(201).json({ requestId, pollSecret, expiresAt });
+});
+
+app.post('/api/auth/app-login/approve', requireAuth, (req, res) => {
+  const requestId = String(req.body?.requestId ?? '').trim();
+  if (!requestId) {
+    return res.status(400).json({ error: 'Missing request ID.' });
+  }
+  const ok = approveAppLoginRequest(requestId, req.user.id);
+  if (!ok) {
+    return res.status(400).json({ error: 'App login request expired or already used.' });
+  }
+  return res.json({ approved: true });
+});
+
+app.post('/api/auth/app-login/exchange', (req, res) => {
+  const requestId = String(req.body?.requestId ?? '').trim();
+  const pollSecret = String(req.body?.pollSecret ?? '').trim();
+  if (!requestId || !pollSecret) {
+    return res.status(400).json({ error: 'Missing app login parameters.' });
+  }
+  const result = consumeAppLoginRequest(requestId, sha256Hex(pollSecret));
+  if (result.status === 'pending') {
+    return res.json({ status: 'pending' });
+  }
+  if (result.status === 'approved' && result.userId) {
+    const user = getUserById(result.userId);
+    if (!user || user.disabled) {
+      return res.status(403).json({ error: 'Account unavailable.' });
+    }
+    const token = issueUserSession(req, res, user);
+    return res.json({
+      status: 'approved',
+      token,
+      user: toPublicUser(user),
+    });
+  }
+  return res.status(400).json({ error: 'App login request expired or invalid.' });
+});
+
+// Logout
+app.post('/api/auth/logout', (req, res) => {
+  if (req.sessionTokenHash) {
+    deleteSessionByTokenHash(req.sessionTokenHash);
+  }
+  clearSessionCookie(res, req);
+  res.json({ loggedOut: true });
+});
+
+// ============================================================================
+// Authenticated User Profile, TOTP 2FA, Passkey/FIDO2 Keys & Sessions
+// ============================================================================
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({
+    user: toPublicUser(req.user),
+    passkeys: listUserPasskeys(req.user.id).map(toPublicPasskey),
+    sessions: listUserSessions(req.user.id, req.sessionTokenHash),
+  });
+});
+
+app.put('/api/auth/profile', requireAuth, (req, res) => {
+  const updated = updateUserProfile(req.user.id, {
+    displayName: req.body?.displayName,
+    bio: req.body?.bio,
+    annualGoal: req.body?.annualGoal,
+  });
+  res.json({ user: toPublicUser(updated) });
+});
+
+app.post('/api/auth/password', requireAuth, (req, res) => {
+  const currentPassword = String(req.body?.currentPassword ?? '');
+  const newPassword = String(req.body?.newPassword ?? '');
+  if (!verifyPassword(currentPassword, req.user.password_hash)) {
+    return res.status(401).json({ error: 'Current password is incorrect.' });
+  }
+  try {
+    const nextHash = hashPassword(newPassword);
+    updateUserPassword(req.user.id, nextHash);
+    deleteOtherUserSessions(req.user.id, req.sessionTokenHash);
+    return res.json({ updated: true });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not update password.',
+    });
+  }
+});
+
+app.delete('/api/auth/sessions/:id', requireAuth, (req, res) => {
+  const deleted = deleteSessionById(req.params.id, req.user.id);
+  if (!deleted) {
+    return res.status(404).json({ error: 'Session not found.' });
+  }
+  return res.json({ deleted: true });
+});
+
+// TOTP 2FA Setup, Enable & Disable
+app.post('/api/auth/totp/setup', requireAuth, async (req, res) => {
+  try {
+    const enrollment = await createTotpEnrollment(req.user.username);
+    setPendingTotpSecret(req.user.id, enrollment.secretBase32);
+    return res.json({
+      qrDataUrl: enrollment.qrDataUrl,
+      manualSecret: enrollment.secretBase32,
+      otpauthUri: enrollment.otpauthUri,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Could not initialize TOTP setup.',
+    });
+  }
+});
+
+app.post('/api/auth/totp/enable', requireAuth, (req, res) => {
+  const code = String(req.body?.code ?? '').trim();
+  const pendingSecret = req.user.totp_pending_secret;
+  if (!pendingSecret) {
+    return res.status(400).json({ error: 'Start TOTP setup first to generate a secret key.' });
+  }
+  if (!verifyTotpCode(pendingSecret, code)) {
+    return res.status(400).json({
+      error: 'Code did not match. Check your authenticator app time sync and try the current 6-digit code.',
+    });
+  }
+  const { plaintext, hashes } = generateRecoveryCodes(8);
+  const updated = enableTotp(req.user.id, pendingSecret, hashes);
+  return res.json({
+    user: toPublicUser(updated),
+    recoveryCodes: plaintext,
+  });
+});
+
+app.post('/api/auth/totp/disable', requireAuth, (req, res) => {
+  const password = String(req.body?.password ?? '');
+  const code = String(req.body?.code ?? '').trim();
+  const passwordOk = password ? verifyPassword(password, req.user.password_hash) : false;
+  const totpOk = code && req.user.totp_secret ? verifyTotpCode(req.user.totp_secret, code) : false;
+
+  if (!passwordOk && !totpOk) {
+    return res.status(401).json({
+      error: 'Confirm with your current password or a valid 6-digit authenticator code to disable TOTP.',
+    });
+  }
+  const updated = disableTotp(req.user.id);
+  return res.json({ user: toPublicUser(updated) });
+});
+
+// Passkey & FIDO2 Security Key Enrollment / Management
+app.post('/api/auth/webauthn/register/options', requireAuth, async (req, res) => {
+  const keyType = req.body?.keyType === 'security_key' ? 'security_key' : 'passkey';
+  try {
+    const ctx = resolveWebAuthnContext(req);
+    const existingKeys = listUserPasskeys(req.user.id);
+    const options = await generateRegistrationOptions({
+      rpName: ctx.rpName,
+      rpID: ctx.rpID,
+      userName: req.user.username,
+      userDisplayName: req.user.display_name,
+      userID: new Uint8Array(Buffer.from(req.user.id, 'utf8')),
+      attestationType: 'none',
+      excludeCredentials: existingKeys.map((k) => ({
+        id: k.id,
+        transports: k.transports,
+      })),
+      authenticatorSelection: {
+        authenticatorAttachment: keyType === 'security_key' ? 'cross-platform' : 'platform',
+        residentKey: 'preferred',
+        userVerification: 'preferred',
+      },
+    });
+    const { id: challengeId } = createAuthChallenge({
+      kind: 'webauthn_reg',
+      userId: req.user.id,
+      challenge: options.challenge,
+      meta: { keyType, rpID: ctx.rpID, origin: ctx.origin },
+      ttlSeconds: 300,
+    });
+    return res.json({ options, challengeId });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not start Passkey / FIDO2 registration.',
+    });
+  }
+});
+
+app.post('/api/auth/webauthn/register/verify', requireAuth, async (req, res) => {
+  const challengeId = String(req.body?.challengeId ?? '').trim();
+  const response = req.body?.response;
+  const challenge = consumeAuthChallenge(challengeId);
+
+  if (
+    !challenge ||
+    challenge.kind !== 'webauthn_reg' ||
+    challenge.userId !== req.user.id ||
+    !response
+  ) {
+    return res.status(400).json({ error: 'Registration challenge expired. Please try again.' });
+  }
+
+  try {
+    const verification = await verifyRegistrationResponse({
+      response,
+      expectedChallenge: challenge.challenge,
+      expectedOrigin: challenge.meta.origin,
+      expectedRPID: challenge.meta.rpID,
+      requireUserVerification: false,
+    });
+
+    if (!verification.verified || !verification.registrationInfo) {
+      return res.status(400).json({ error: 'Could not verify Passkey / FIDO2 key registration.' });
+    }
+
+    const { credential, credentialDeviceType, credentialBackedUp, aaguid } =
+      verification.registrationInfo;
+    const keyType = challenge.meta?.keyType === 'security_key' ? 'security_key' : 'passkey';
+    const defaultLabel =
+      keyType === 'security_key'
+        ? `FIDO2 Security Key (${new Date().toISOString().slice(0, 10)})`
+        : `Passkey (${new Date().toISOString().slice(0, 10)})`;
+    const customName = String(req.body?.name ?? '').trim() || defaultLabel;
+
+    const stored = createPasskey({
+      id: credential.id,
+      userId: req.user.id,
+      name: customName,
+      keyType,
+      publicKey: Buffer.from(credential.publicKey).toString('base64url'),
+      counter: credential.counter,
+      deviceType: credentialDeviceType,
+      backedUp: credentialBackedUp,
+      transports: credential.transports || response?.response?.transports || [],
+      aaguid: typeof aaguid === 'string' ? aaguid : '',
+    });
+
+    return res.status(201).json({
+      passkey: toPublicPasskey(stored),
+      user: toPublicUser(getUserById(req.user.id)),
+    });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Passkey / FIDO2 registration failed.',
+    });
+  }
+});
+
+app.patch('/api/auth/webauthn/keys/:id', requireAuth, (req, res) => {
+  try {
+    const updated = renamePasskey(req.params.id, req.user.id, req.body?.name);
+    if (!updated) return res.status(404).json({ error: 'Key not found.' });
+    return res.json({ updated: true });
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Rename failed.' });
+  }
+});
+
+app.delete('/api/auth/webauthn/keys/:id', requireAuth, (req, res) => {
+  const deleted = deletePasskey(req.params.id, req.user.id);
+  if (!deleted) {
+    return res.status(404).json({ error: 'Key not found.' });
+  }
+  return res.json({
+    deleted: true,
+    user: toPublicUser(getUserById(req.user.id)),
+  });
+});
+
+// ============================================================================
+// Admin User Management
+// ============================================================================
+
+app.get('/api/admin/users', requireAuth, requireAdmin, (_req, res) => {
+  res.json({
+    users: listUsersWithStats(),
+    allowSelfRegistration: getAllowSelfRegistration(),
+  });
+});
+
+app.post('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const passwordHash = hashPassword(req.body?.password);
+    const { user } = createUser({
+      username: req.body?.username,
+      displayName: req.body?.displayName,
+      bio: req.body?.bio || '',
+      passwordHash,
+      role: req.body?.role === 'admin' ? 'admin' : 'member',
+      annualGoal: req.body?.annualGoal ?? 52,
+      claimOrphanLogs: false,
+    });
+    return res.status(201).json({ user: toPublicUser(user) });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not create user.',
+    });
+  }
+});
+
+app.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const passwordHash =
+      typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0
+        ? hashPassword(req.body.newPassword)
+        : undefined;
+    const updated = adminUpdateUser(req.params.id, {
+      displayName: req.body?.displayName,
+      role: req.body?.role,
+      disabled: req.body?.disabled,
+      passwordHash,
+    });
+    return res.json({ user: updated });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not update user.',
+    });
+  }
+});
+
+app.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
+  try {
+    adminDeleteUser(req.params.id, req.user.id);
+    return res.json({ deleted: true });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not delete user.',
+    });
+  }
+});
+
+// ============================================================================
+// Watch Logs CRUD (strictly scoped to the authenticated user)
+// ============================================================================
+
+app.get('/api/logs', requireAuth, (req, res) => {
   const yearParam = req.query.year ? Number.parseInt(String(req.query.year), 10) : null;
-  const logs = listMovieLogs(Number.isInteger(yearParam) ? yearParam : null);
+  const logs = listMovieLogs(req.user.id, Number.isInteger(yearParam) ? yearParam : null);
   res.json({ logs });
 });
 
-app.post('/api/logs', (req, res) => {
+app.post('/api/logs', requireAuth, (req, res) => {
   try {
-    const log = createMovieLog(req.body);
+    const log = createMovieLog(req.user.id, req.body);
     res.status(201).json({ log });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid movie log' });
   }
 });
 
-app.post('/api/logs/import', (req, res) => {
+app.post('/api/logs/import', requireAuth, (req, res) => {
   const items = Array.isArray(req.body?.logs) ? req.body.logs : [];
   if (items.length === 0) {
     return res.status(400).json({ error: 'No movie entries provided for import' });
   }
   try {
-    const created = importMovieLogs(items);
+    const created = importMovieLogs(req.user.id, items);
     res.status(201).json({ imported: created.length, logs: created });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Import failed' });
   }
 });
 
-app.put('/api/logs/:id', (req, res) => {
+app.put('/api/logs/:id', requireAuth, (req, res) => {
   try {
-    const updated = updateMovieLog(req.params.id, req.body);
+    const updated = updateMovieLog(req.user.id, req.params.id, req.body);
     if (!updated) {
       return res.status(404).json({ error: 'Watch entry not found' });
     }
@@ -153,28 +984,39 @@ app.put('/api/logs/:id', (req, res) => {
   }
 });
 
-app.delete('/api/logs/:id', (req, res) => {
-  const deleted = deleteMovieLog(req.params.id);
+app.delete('/api/logs/:id', requireAuth, (req, res) => {
+  const deleted = deleteMovieLog(req.user.id, req.params.id);
   if (!deleted) {
     return res.status(404).json({ error: 'Watch entry not found' });
   }
   res.json({ deleted: true });
 });
 
-// Personal settings (annual goal, optional TMDB key, optional server-side Google Maps key)
-app.get('/api/settings', (_req, res) => {
-  res.json(getSettings());
+// ============================================================================
+// Personal + Server Settings (Admin-only for shared keys & self-registration)
+// ============================================================================
+
+app.get('/api/settings', requireAuth, (req, res) => {
+  res.json(getUserSettings(req.user));
 });
 
-app.put('/api/settings', (req, res) => {
-  const updated = saveSettings({
+app.put('/api/settings', requireAuth, (req, res) => {
+  const updated = saveUserSettings(req.user, {
     annualGoal: req.body?.annualGoal,
     tmdbApiKey: req.body?.tmdbApiKey,
     googleMapsApiKey: req.body?.googleMapsApiKey,
     clearGoogleMapsApiKey: Boolean(req.body?.clearGoogleMapsApiKey),
+    allowSelfRegistration:
+      typeof req.body?.allowSelfRegistration === 'boolean'
+        ? req.body.allowSelfRegistration
+        : undefined,
   });
   res.json(updated);
 });
+
+// ============================================================================
+// Google Maps Places API (New) Theater Proxy (authenticated)
+// ============================================================================
 
 async function extractGooglePlacesError(resp) {
   const raw = await resp.text().catch(() => '');
@@ -188,11 +1030,12 @@ async function extractGooglePlacesError(resp) {
   } catch {
     // fall through to plain text
   }
-  return raw ? `Google Maps Places API (${resp.status}): ${raw.slice(0, 240)}` : `Google Maps Places API returned HTTP ${resp.status}`;
+  return raw
+    ? `Google Maps Places API (${resp.status}): ${raw.slice(0, 240)}`
+    : `Google Maps Places API returned HTTP ${resp.status}`;
 }
 
-// Movie theater autocomplete via Google Maps Places API (New)
-app.post('/api/theaters/autocomplete', async (req, res) => {
+app.post('/api/theaters/autocomplete', requireAuth, async (req, res) => {
   const input = typeof req.body?.input === 'string' ? req.body.input.trim() : '';
   if (input.length < 2) {
     return res.json({ suggestions: [] });
@@ -204,7 +1047,8 @@ app.post('/api/theaters/autocomplete', async (req, res) => {
   const apiKey = getEffectiveGoogleMapsKey();
   if (!apiKey) {
     return res.status(400).json({
-      error: 'Google Maps API key is not configured. Add a server-side key in Settings or set GOOGLE_MAPS_API_KEY.',
+      error:
+        'Google Maps API key is not configured. Ask an admin to add a server-side key in Settings or set GOOGLE_MAPS_API_KEY.',
     });
   }
 
@@ -262,8 +1106,7 @@ app.post('/api/theaters/autocomplete', async (req, res) => {
   }
 });
 
-// Live movie theater details via Google Maps Places API (New) — never cached in SQLite
-app.get('/api/theaters/:placeId', async (req, res) => {
+app.get('/api/theaters/:placeId', requireAuth, async (req, res) => {
   const placeId = String(req.params.placeId ?? '').trim();
   if (!PLACE_ID_RE.test(placeId)) {
     return res.status(400).json({ error: 'Invalid Google Place ID' });
@@ -272,7 +1115,8 @@ app.get('/api/theaters/:placeId', async (req, res) => {
   const apiKey = getEffectiveGoogleMapsKey();
   if (!apiKey) {
     return res.status(400).json({
-      error: 'Google Maps API key is not configured. Add a server-side key in Settings or set GOOGLE_MAPS_API_KEY.',
+      error:
+        'Google Maps API key is not configured. Ask an admin to add a server-side key in Settings or set GOOGLE_MAPS_API_KEY.',
     });
   }
 
@@ -314,8 +1158,11 @@ app.get('/api/theaters/:placeId', async (req, res) => {
   }
 });
 
-// Movie catalog search (TMDB if configured, otherwise built-in keyless catalog)
-app.get('/api/movies/search', async (req, res) => {
+// ============================================================================
+// Movie Catalog Search (TMDB if configured, otherwise built-in keyless catalog)
+// ============================================================================
+
+app.get('/api/movies/search', requireAuth, async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (query.length < 1 || query.length > 120) {
     return res.json({ source: 'none', results: [] });
@@ -375,7 +1222,7 @@ app.get('/api/movies/search', async (req, res) => {
   }
 });
 
-app.get('/api/movies/tmdb/:id', async (req, res) => {
+app.get('/api/movies/tmdb/:id', requireAuth, async (req, res) => {
   const movieId = Number.parseInt(req.params.id, 10);
   if (!Number.isInteger(movieId) || movieId <= 0) {
     return res.status(400).json({ error: 'Invalid TMDB movie ID' });

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
@@ -133,6 +134,7 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
     var editingLog by remember { mutableStateOf<MovieLog?>(null) }
     var selectedLog by remember { mutableStateOf<MovieLog?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAccount by remember { mutableStateOf(false) }
     var connectInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
 
     // Atmospheric TMDB backdrop from active year (matching web)
@@ -175,16 +177,29 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                         titleContentColor = WarmIvory,
                     ),
                     title = {
-                        Text(
-                            text = "Celluloid",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = WarmIvory,
-                        )
+                        Column {
+                            Text(
+                                text = "Celluloid",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = WarmIvory,
+                            )
+                            state.currentUser?.let { u ->
+                                Text(
+                                    text = "${u.displayName} · @${u.username}",
+                                    color = MutedText,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        }
                     },
                     actions = {
-                        if (state.serverUrl.isNotBlank()) {
+                        if (state.authenticated) {
                             IconButton(onClick = { viewModel.refreshArchive() }) {
                                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = SecondaryText)
+                            }
+                            IconButton(onClick = { showAccount = true }) {
+                                Icon(Icons.Default.AccountCircle, contentDescription = "Account & Security", tint = WarmIvory)
                             }
                         }
                         IconButton(onClick = { showSettings = true }) {
@@ -194,7 +209,7 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                 )
             },
             floatingActionButton = {
-                if (state.connected) {
+                if (state.authenticated) {
                     FloatingActionButton(
                         onClick = {
                             editingLog = null
@@ -242,7 +257,27 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                     }
                 }
 
-                if (!state.connected) {
+                state.statusMessage?.let { msg ->
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Surface(
+                            color = ElevatedSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(msg, color = WarmIvory, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                                IconButton(onClick = { viewModel.clearMessage() }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = SecondaryText)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!state.serverReachable) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Surface(
                             color = ElevatedSurface,
@@ -294,6 +329,13 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                                 }
                             }
                         }
+                    }
+                    return@LazyVerticalGrid
+                }
+
+                if (!state.authenticated) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        AuthFlowCard(state = state, viewModel = viewModel)
                     }
                     return@LazyVerticalGrid
                 }
@@ -494,6 +536,7 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
             initialServerUrl = state.serverUrl,
             initialGoal = state.settings.annualGoal,
             initialTmdbKey = state.settings.tmdbApiKey,
+            isAdmin = state.currentUser?.role == "admin",
             hasServerTmdbKey = state.settings.hasServerTmdbKey,
             hasSavedGoogleMapsKey = state.settings.hasSavedGoogleMapsKey,
             hasServerGoogleMapsKey = state.settings.hasServerGoogleMapsKey,
@@ -507,6 +550,14 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
                     clearGoogleMapsApiKey = clearGoogleMapsKey,
                 ) { showSettings = false }
             },
+        )
+    }
+
+    if (showAccount && state.authenticated) {
+        AccountSheet(
+            state = state,
+            viewModel = viewModel,
+            onDismiss = { showAccount = false },
         )
     }
 }
@@ -2019,11 +2070,12 @@ private fun SettingsSheet(
     initialServerUrl: String,
     initialGoal: Int,
     initialTmdbKey: String,
+    isAdmin: Boolean,
     hasServerTmdbKey: Boolean,
     hasSavedGoogleMapsKey: Boolean,
     hasServerGoogleMapsKey: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, Int, String, String?, Boolean) -> Unit,
+    onSave: (String, Int, String?, String?, Boolean) -> Unit,
 ) {
     var serverUrl by remember { mutableStateOf(initialServerUrl) }
     var goalText by remember { mutableStateOf(initialGoal.toString()) }
@@ -2054,46 +2106,52 @@ private fun SettingsSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                value = tmdbKey,
-                onValueChange = { tmdbKey = it },
-                label = { Text("TMDB API Key or Read Access Token (optional)") },
-                placeholder = {
-                    Text(if (hasServerTmdbKey) "Active via server env var" else "Paste TMDB key")
-                },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = googleMapsKey,
-                onValueChange = { googleMapsKey = it },
-                label = { Text("Google Maps API Key — Theater Search (optional)") },
-                placeholder = {
-                    Text(
-                        when {
-                            hasSavedGoogleMapsKey -> "Saved on server — paste to replace"
-                            hasServerGoogleMapsKey -> "Active via server GOOGLE_MAPS_API_KEY env var"
-                            else -> "Paste Google Maps Places API (New) key"
-                        }
-                    )
-                },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (hasSavedGoogleMapsKey) {
-                TextButton(
-                    onClick = {
-                        onSave(serverUrl, goalText.toIntOrNull() ?: 52, tmdbKey, null, true)
+            if (isAdmin) {
+                OutlinedTextField(
+                    value = tmdbKey,
+                    onValueChange = { tmdbKey = it },
+                    label = { Text("TMDB API Key or Read Access Token (server-wide)") },
+                    placeholder = {
+                        Text(if (hasServerTmdbKey) "Active via server env var" else "Paste TMDB key")
                     },
-                    contentPadding = PaddingValues(0.dp),
-                ) {
-                    Text("Clear saved Google Maps API key", color = SecondaryText, fontSize = 12.sp)
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = googleMapsKey,
+                    onValueChange = { googleMapsKey = it },
+                    label = { Text("Google Maps API Key — Theater Search (server-wide)") },
+                    placeholder = {
+                        Text(
+                            when {
+                                hasSavedGoogleMapsKey -> "Saved on server — paste to replace"
+                                hasServerGoogleMapsKey -> "Active via server GOOGLE_MAPS_API_KEY env var"
+                                else -> "Paste Google Maps Places API (New) key"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (hasSavedGoogleMapsKey) {
+                    TextButton(
+                        onClick = {
+                            onSave(serverUrl, goalText.toIntOrNull() ?: 52, tmdbKey, null, true)
+                        },
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text("Clear saved Google Maps API key", color = SecondaryText, fontSize = 12.sp)
+                    }
                 }
             }
             Text(
-                "Saved on your Celluloid server so both Web and Android share the exact same watch archive, TMDB metadata, and server-side Google Maps theater lookup.",
+                if (isAdmin) {
+                    "Saved on your Celluloid server so all users across Web and Android share the same TMDB metadata and server-side Google Maps theater lookup."
+                } else {
+                    "Your annual movie goal is saved to your personal profile. Server-wide TMDB & Google Maps keys are managed by an administrator."
+                },
                 color = SecondaryText,
                 fontSize = 12.sp,
             )
@@ -2102,8 +2160,8 @@ private fun SettingsSheet(
                     onSave(
                         serverUrl,
                         goalText.toIntOrNull() ?: 52,
-                        tmdbKey,
-                        googleMapsKey.trim().takeIf { it.isNotEmpty() },
+                        if (isAdmin) tmdbKey else null,
+                        if (isAdmin) googleMapsKey.trim().takeIf { it.isNotEmpty() } else null,
                         false,
                     )
                 },

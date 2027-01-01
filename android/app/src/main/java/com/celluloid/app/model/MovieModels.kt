@@ -52,10 +52,70 @@ data class MovieLogDraft(
 data class UserSettings(
     val annualGoal: Int = 52,
     val tmdbApiKey: String = "",
+    val hasTmdbConfigured: Boolean = false,
     val hasServerTmdbKey: Boolean = false,
     val hasGoogleMapsKey: Boolean = false,
     val hasSavedGoogleMapsKey: Boolean = false,
     val hasServerGoogleMapsKey: Boolean = false,
+    val allowSelfRegistration: Boolean = false,
+)
+
+data class AuthUser(
+    val id: String = "",
+    val username: String = "",
+    val displayName: String = "",
+    val bio: String = "",
+    val role: String = "member",
+    val annualGoal: Int = 52,
+    val totpEnabled: Boolean = false,
+    val recoveryCodesRemaining: Int = 0,
+    val passkeyCount: Int = 0,
+    val securityKeyCount: Int = 0,
+    val has2fa: Boolean = false,
+    val disabled: Boolean = false,
+    val logCount: Int = 0,
+)
+
+data class AuthStatus(
+    val needsSetup: Boolean = false,
+    val orphanLogCount: Int = 0,
+    val allowSelfRegistration: Boolean = false,
+    val authenticated: Boolean = false,
+    val user: AuthUser? = null,
+)
+
+data class PasskeyInfo(
+    val id: String,
+    val name: String,
+    val keyType: String,
+    val transports: List<String> = emptyList(),
+    val createdAt: String = "",
+    val lastUsedAt: String = "",
+)
+
+data class Pending2fa(
+    val challengeId: String,
+    val totpEnabled: Boolean,
+    val webauthnEnabled: Boolean,
+    val username: String,
+    val displayName: String,
+)
+
+data class LoginResult(
+    val requires2fa: Boolean = false,
+    val pending2fa: Pending2fa? = null,
+    val user: AuthUser? = null,
+    val token: String = "",
+)
+
+data class TotpSetupData(
+    val manualSecret: String,
+    val otpauthUri: String,
+)
+
+data class AppLoginStart(
+    val requestId: String,
+    val pollSecret: String,
 )
 
 data class TheaterSuggestion(

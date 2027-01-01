@@ -14,5 +14,8 @@ services:
       # - TMDB_API_KEY=your_tmdb_key_here
       # Optional: set a Google Maps Places API (New) key for movie theater autocomplete and live theater details
       # - GOOGLE_MAPS_API_KEY=your_google_maps_api_key_here
+      # Optional: override WebAuthn RP ID / Origin for Passkeys & FIDO2 keys (auto-detected from HTTPS Host/Origin when omitted)
+      # - WEBAUTHN_RP_ID=celluloid.your-tailnet.ts.net
+      # - WEBAUTHN_ORIGIN=https://celluloid.your-tailnet.ts.net
     volumes:
       - ./data:/app/data

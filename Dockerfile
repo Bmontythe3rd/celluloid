@@ -14,7 +14,7 @@ ENV PORT=8080
 ENV DATA_DIR=/app/data
 COPY package.json ./
 RUN npm install --omit=dev
-COPY db.js server.js ./
+COPY db.js auth.js server.js ./
 COPY --from=build /app/dist ./dist
 VOLUME ["/app/data"]
 EXPOSE 8080

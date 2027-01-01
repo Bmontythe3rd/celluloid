@@ -10,6 +10,7 @@ import { sanitizeMovieDraft } from '../utils/format';
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(url, {
+    credentials: 'same-origin',
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -66,10 +67,11 @@ export async function fetchSettings(): Promise<UserSettings> {
 }
 
 export async function saveSettings(next: {
-  annualGoal: number;
-  tmdbApiKey: string;
+  annualGoal?: number;
+  tmdbApiKey?: string;
   googleMapsApiKey?: string;
   clearGoogleMapsApiKey?: boolean;
+  allowSelfRegistration?: boolean;
 }): Promise<UserSettings> {
   return apiJson<UserSettings>('/api/settings', {
     method: 'PUT',
@@ -81,7 +83,10 @@ export async function searchMoviesCatalog(
   queryText: string,
   signal?: AbortSignal
 ): Promise<{ source: string; results: SearchMovieResult[]; warning?: string }> {
-  const resp = await fetch(`/api/movies/search?q=${encodeURIComponent(queryText)}`, { signal });
+  const resp = await fetch(`/api/movies/search?q=${encodeURIComponent(queryText)}`, {
+    credentials: 'same-origin',
+    signal,
+  });
   if (!resp.ok) {
     throw new Error('Could not search movie catalog right now.');
   }
@@ -90,7 +95,7 @@ export async function searchMoviesCatalog(
 
 export async function fetchTmdbDetails(tmdbId: number): Promise<SearchMovieResult | null> {
   if (!tmdbId) return null;
-  const resp = await fetch(`/api/movies/tmdb/${tmdbId}`);
+  const resp = await fetch(`/api/movies/tmdb/${tmdbId}`, { credentials: 'same-origin' });
   if (!resp.ok) return null;
   return resp.json();
 }

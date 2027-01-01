@@ -5,19 +5,22 @@ import { exportLogsToCsv, parseLetterboxdCsv, triggerFileDownload } from '../uti
 
 interface SettingsModalProps {
   settings: UserSettings;
+  isAdmin: boolean;
   logs: MovieLog[];
   onClose: () => void;
   onSaveSettings: (next: {
-    annualGoal: number;
-    tmdbApiKey: string;
+    annualGoal?: number;
+    tmdbApiKey?: string;
     googleMapsApiKey?: string;
     clearGoogleMapsApiKey?: boolean;
+    allowSelfRegistration?: boolean;
   }) => Promise<void>;
   onImportDrafts: (drafts: MovieLogDraft[]) => Promise<number>;
 }
 
 export function SettingsModal({
   settings,
+  isAdmin,
   logs,
   onClose,
   onSaveSettings,
@@ -39,8 +42,10 @@ export function SettingsModal({
     try {
       await onSaveSettings({
         annualGoal,
-        tmdbApiKey,
-        ...(googleMapsApiKey.trim() ? { googleMapsApiKey: googleMapsApiKey.trim() } : {}),
+        ...(isAdmin ? { tmdbApiKey } : {}),
+        ...(isAdmin && googleMapsApiKey.trim()
+          ? { googleMapsApiKey: googleMapsApiKey.trim() }
+          : {}),
       });
       setGoogleMapsApiKey('');
       setStatusMsg('Settings saved to your local database.');
@@ -52,6 +57,7 @@ export function SettingsModal({
   }
 
   async function handleClearGoogleMapsKey() {
+    if (!isAdmin) return;
     setSaving(true);
     setStatusMsg('');
     setErrorMsg('');
@@ -120,7 +126,9 @@ export function SettingsModal({
 
         <div className="modal-body">
           <form className="settings-section" onSubmit={handleSave}>
-            <h3 className="settings-heading">Yearly Goal & Metadata Integrations</h3>
+            <h3 className="settings-heading">
+              {isAdmin ? 'Yearly Goal & Server Metadata Integrations' : 'Yearly Goal'}
+            </h3>
 
             <div className="field">
               <label htmlFor="pref-goal" className="field-label">
@@ -137,63 +145,71 @@ export function SettingsModal({
               />
             </div>
 
-            <div className="field">
-              <label htmlFor="pref-tmdb" className="field-label">
-                TMDB API Key or Read Access Token (optional)
-              </label>
-              <input
-                id="pref-tmdb"
-                className="input mono"
-                type="password"
-                maxLength={300}
-                value={tmdbApiKey}
-                onChange={(e) => setTmdbApiKey(e.target.value)}
-                placeholder={
-                  settings.hasServerTmdbKey
-                    ? 'Configured via server TMDB_API_KEY env var'
-                    : 'Paste your free TMDB key or token'
-                }
-              />
-              <span className="field-help">
-                Stored in your server database so both Web and Android auto-fill posters, directors, and runtimes from TMDB. Leave blank to use built-in film search (or set TMDB_API_KEY on the server).
-              </span>
-            </div>
+            {isAdmin ? (
+              <>
+                <div className="field">
+                  <label htmlFor="pref-tmdb" className="field-label">
+                    TMDB API Key or Read Access Token (server-wide, optional)
+                  </label>
+                  <input
+                    id="pref-tmdb"
+                    className="input mono"
+                    type="password"
+                    maxLength={300}
+                    value={tmdbApiKey}
+                    onChange={(e) => setTmdbApiKey(e.target.value)}
+                    placeholder={
+                      settings.hasServerTmdbKey
+                        ? 'Configured via server TMDB_API_KEY env var'
+                        : 'Paste your free TMDB key or token'
+                    }
+                  />
+                  <span className="field-help">
+                    Shared across all users on this server so both Web and Android auto-fill posters, directors, and runtimes from TMDB.
+                  </span>
+                </div>
 
-            <div className="field">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <label htmlFor="pref-gmaps" className="field-label">
-                  Google Maps API Key — Theater Search (optional)
-                </label>
-                {settings.hasSavedGoogleMapsKey && (
-                  <button
-                    type="button"
-                    className="text-btn"
-                    onClick={handleClearGoogleMapsKey}
-                    disabled={saving}
-                  >
-                    Clear saved key
-                  </button>
-                )}
-              </div>
-              <input
-                id="pref-gmaps"
-                className="input mono"
-                type="password"
-                maxLength={300}
-                value={googleMapsApiKey}
-                onChange={(e) => setGoogleMapsApiKey(e.target.value)}
-                placeholder={
-                  settings.hasSavedGoogleMapsKey
-                    ? 'Saved on server — paste a new key to replace'
-                    : settings.hasServerGoogleMapsKey
-                    ? 'Configured via server GOOGLE_MAPS_API_KEY env var'
-                    : 'Paste a Google Maps Places API (New) key'
-                }
-              />
-              <span className="field-help">
-                Kept strictly server-side (never sent to browsers). Enables live Google Maps movie theater autocomplete and on-demand cinema addresses &amp; Maps links across Web and Android.
-              </span>
-            </div>
+                <div className="field">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <label htmlFor="pref-gmaps" className="field-label">
+                      Google Maps API Key — Theater Search (server-wide, optional)
+                    </label>
+                    {settings.hasSavedGoogleMapsKey && (
+                      <button
+                        type="button"
+                        className="text-btn"
+                        onClick={handleClearGoogleMapsKey}
+                        disabled={saving}
+                      >
+                        Clear saved key
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="pref-gmaps"
+                    className="input mono"
+                    type="password"
+                    maxLength={300}
+                    value={googleMapsApiKey}
+                    onChange={(e) => setGoogleMapsApiKey(e.target.value)}
+                    placeholder={
+                      settings.hasSavedGoogleMapsKey
+                        ? 'Saved on server — paste a new key to replace'
+                        : settings.hasServerGoogleMapsKey
+                        ? 'Configured via server GOOGLE_MAPS_API_KEY env var'
+                        : 'Paste a Google Maps Places API (New) key'
+                    }
+                  />
+                  <span className="field-help">
+                    Kept strictly server-side (never sent to browsers). Enables live Google Maps movie theater autocomplete and on-demand cinema addresses &amp; Maps links for all users.
+                  </span>
+                </div>
+              </>
+            ) : (
+              <p className="field-help" style={{ margin: 0 }}>
+                Server integrations: TMDB {settings.hasTmdbConfigured ? 'connected' : 'keyless catalog'} · Google Maps theater lookup {settings.hasGoogleMapsKey ? 'enabled' : 'not configured'} (managed by server admin).
+              </p>
+            )}
 
             <div>
               <button type="submit" className="btn btn-primary" disabled={saving}>
