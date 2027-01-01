@@ -1,0 +1,45 @@
+name: Sync Wiki
+
+on:
+  push:
+    branches: [main, feat/celluloid-web-and-android]
+    paths:
+      - 'wiki/**'
+      - '.github/workflows/sync-wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-wiki:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Publish wiki pages to GitHub Wiki
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          WIKI_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          if ! git clone "$WIKI_URL" /tmp/celluloid-wiki 2>/tmp/wiki-clone.err; then
+            echo "::warning::GitHub Wiki repository is not initialized yet. Open https://github.com/${GITHUB_REPOSITORY}/wiki, click 'Create the first page' -> 'Save Page' once, then re-run this workflow."
+            cat /tmp/wiki-clone.err
+            exit 0
+          fi
+          rm -f /tmp/celluloid-wiki/*.md
+          for f in wiki/*.md; do
+            sed -E 's/\]\(([A-Za-z0-9_-]+)\.md\)/](\1)/g' "$f" > "/tmp/celluloid-wiki/$(basename "$f")"
+          done
+          cd /tmp/celluloid-wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki is already up to date."
+            exit 0
+          fi
+          git commit -m "Sync Celluloid Wiki from wiki/ directory"
+          git push origin HEAD
