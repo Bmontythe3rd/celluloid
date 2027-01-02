@@ -482,13 +482,22 @@ class CelluloidApiClient {
         val body = JSONObject().apply {
             put("imageData", imageDataUrl)
         }
-        val json = requestJson(
-            method = "POST",
-            urlStr = "$normalized/api/tickets/upload",
-            body = body,
-            token = token,
-            readTimeoutMs = 25000,
-        )
+        val json = try {
+            requestJson(
+                method = "POST",
+                urlStr = "$normalized/api/tickets/upload",
+                body = body,
+                token = token,
+                readTimeoutMs = 25000,
+            )
+        } catch (err: IllegalStateException) {
+            if (err.message?.contains("HTTP 404") == true) {
+                throw IllegalStateException(
+                    "Your Celluloid server doesn't have ticket uploads yet. Run 'git pull origin main && sudo docker compose up -d --build' on your server and try again."
+                )
+            }
+            throw err
+        }
         val url = json.optString("ticketStubUrl", "")
         if (url.isBlank()) {
             throw IllegalStateException("Server did not return a ticket stub URL.")

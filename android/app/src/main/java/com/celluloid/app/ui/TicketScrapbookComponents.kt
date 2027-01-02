@@ -1,7 +1,11 @@
 package com.celluloid.app.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -84,9 +89,18 @@ import com.celluloid.app.ui.theme.MutedText
 import com.celluloid.app.ui.theme.ObsidianBg
 import com.celluloid.app.ui.theme.SecondaryText
 import com.celluloid.app.ui.theme.WarmIvory
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun TicketStubImage(
@@ -133,12 +147,12 @@ fun TicketStubCaptureSection(
     var uploadError by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    fun handlePickedUri(uri: Uri?) {
+    fun handlePickedUri(uri: Uri?, applyEnhance: Boolean = enhanceScan) {
         if (uri == null) return
         uploadError = null
         uploading = true
         scope.launch {
-            viewModel.uploadTicketStubFromUri(uri, enhanceScan = enhanceScan)
+            viewModel.uploadTicketStubFromUri(uri, enhanceScan = applyEnhance)
                 .onSuccess { uploadedUrl ->
                     onTicketStubChanged(uploadedUrl)
                 }
@@ -149,20 +163,60 @@ fun TicketStubCaptureSection(
         }
     }
 
+    // 1. Live Document Scanner (Google ML Kit: auto edge detection, perspective straighten & crop)
+    val scannerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+            val scannedUri = scanResult?.pages?.firstOrNull()?.imageUri
+            if (scannedUri != null) {
+                // ML Kit already flattens, crops, and cleans the scanned stub
+                handlePickedUri(scannedUri, applyEnhance = false)
+            }
+        }
+    }
+
+    fun launchDocumentScanner() {
+        uploadError = null
+        val activity = context.findActivity()
+        if (activity == null) {
+            uploadError = "Unable to launch scanner right now. Try Take Photo instead."
+            return
+        }
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(1)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        val scanner = GmsDocumentScanning.getClient(options)
+        scanner.getStartScanIntent(activity)
+            .addOnSuccessListener { intentSender ->
+                scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
+            .addOnFailureListener { err ->
+                uploadError = (err.message ?: "Document scanner unavailable on this device.") +
+                    " You can use Take Photo or Gallery instead."
+            }
+    }
+
+    // 2. Standard Camera Photo Capture
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCameraUri
         pendingCameraUri = null
         if (success && uri != null) {
-            handlePickedUri(uri)
+            handlePickedUri(uri, applyEnhance = enhanceScan)
         }
     }
 
+    // 3. Gallery Image Picker
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        handlePickedUri(uri)
+        handlePickedUri(uri, applyEnhance = enhanceScan)
     }
 
     fun launchCameraCapture() {
@@ -208,7 +262,7 @@ fun TicketStubCaptureSection(
                 },
                 label = {
                     Text(
-                        if (enhanceScan) "Scan Enhance" else "Original",
+                        if (enhanceScan) "Photo Enhance" else "Original",
                         fontSize = 11.sp,
                     )
                 },
@@ -268,33 +322,57 @@ fun TicketStubCaptureSection(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        OutlinedButton(
+                            onClick = { launchDocumentScanner() },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.DocumentScanner, contentDescription = null, tint = WarmIvory, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Rescan", color = WarmIvory, fontSize = 11.5.sp)
+                        }
                         OutlinedButton(
                             onClick = { launchCameraCapture() },
                             shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = null, tint = WarmIvory, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Retake", color = WarmIvory, fontSize = 12.sp)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Photo", color = WarmIvory, fontSize = 11.5.sp)
                         }
                         OutlinedButton(
                             onClick = { galleryLauncher.launch("image/*") },
                             shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = WarmIvory, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Replace", color = WarmIvory, fontSize = 12.sp)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Gallery", color = WarmIvory, fontSize = 11.5.sp)
                         }
                         IconButton(onClick = { onTicketStubChanged("") }) {
                             Icon(Icons.Default.Delete, contentDescription = "Remove ticket stub", tint = CinemaCrimson)
                         }
                     }
                 } else {
+                    Button(
+                        onClick = { launchDocumentScanner() },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = WarmIvory,
+                            contentColor = ObsidianBg,
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                    ) {
+                        Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Scan Ticket Stub", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -306,7 +384,7 @@ fun TicketStubCaptureSection(
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = null, tint = WarmIvory, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Scan / Photo", color = WarmIvory, fontSize = 12.5.sp)
+                            Text("Take Photo", color = WarmIvory, fontSize = 12.sp)
                         }
                         OutlinedButton(
                             onClick = { galleryLauncher.launch("image/*") },
@@ -315,11 +393,11 @@ fun TicketStubCaptureSection(
                         ) {
                             Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = WarmIvory, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Gallery", color = WarmIvory, fontSize = 12.5.sp)
+                            Text("Gallery", color = WarmIvory, fontSize = 12.sp)
                         }
                     }
                     Text(
-                        text = "Snap a picture of your movie ticket stub to keep it in your Ticket Stub Scrapbook.",
+                        text = "Scan Ticket Stub auto-detects edges, flattens perspective, and cleans paper stubs — or take a regular photo / pick from gallery.",
                         color = MutedText,
                         fontSize = 12.sp,
                     )

@@ -11,6 +11,7 @@ import {
   MapPin,
   PenLine,
   RotateCcw,
+  ScanLine,
   Search,
   Sparkles,
   Ticket,
@@ -36,6 +37,7 @@ import {
 import { extractWatchedYear, getTodayIso, processTicketStubFile } from '../utils/format';
 import { DatePickerField } from './DatePickerField';
 import { StarRatingInput } from './StarRating';
+import { TicketScanModal } from './TicketScanModal';
 
 interface LogMovieModalProps {
   existingLog?: MovieLog | null;
@@ -120,11 +122,31 @@ export function LogMovieModal({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Ticket stub scan / photo upload state
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [uploadingTicket, setUploadingTicket] = useState(false);
   const [ticketError, setTicketError] = useState('');
   const [enhanceScan, setEnhanceScan] = useState(true);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleScannedTicketDataUrl(dataUrl: string) {
+    setTicketError('');
+    setUploadingTicket(true);
+    try {
+      const url = await uploadTicketStub(dataUrl);
+      setDraft((prev) => ({
+        ...prev,
+        ticketStubUrl: url,
+        venue: prev.venue || 'theater',
+      }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not upload scanned ticket stub.';
+      setTicketError(msg);
+      throw err;
+    } finally {
+      setUploadingTicket(false);
+    }
+  }
 
   async function handleTicketFileSelected(file: File | null) {
     if (!file) return;
@@ -813,10 +835,19 @@ export function LogMovieModal({
                         type="button"
                         className="btn"
                         disabled={uploadingTicket}
+                        onClick={() => setScannerOpen(true)}
+                      >
+                        <ScanLine size={13} />
+                        Rescan
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={uploadingTicket}
                         onClick={() => cameraInputRef.current?.click()}
                       >
                         <Camera size={13} />
-                        Retake
+                        Photo
                       </button>
                       <button
                         type="button"
@@ -850,11 +881,19 @@ export function LogMovieModal({
                         <div className="ticket-dropzone-actions">
                           <button
                             type="button"
+                            className="btn btn-primary"
+                            onClick={() => setScannerOpen(true)}
+                          >
+                            <ScanLine size={14} />
+                            Scan Ticket Stub
+                          </button>
+                          <button
+                            type="button"
                             className="btn"
                             onClick={() => cameraInputRef.current?.click()}
                           >
                             <Camera size={14} />
-                            Scan / Take Photo
+                            Take Photo
                           </button>
                           <button
                             type="button"
@@ -862,11 +901,11 @@ export function LogMovieModal({
                             onClick={() => uploadInputRef.current?.click()}
                           >
                             <Upload size={14} />
-                            Upload Stub
+                            Upload
                           </button>
                         </div>
                         <span className="field-help">
-                          Snap a photo or scan your paper/digital ticket stub — it will appear in your Ticket Stub Scrapbook.
+                          Use Scan Ticket Stub for live framing, cropping &amp; cleanup, or take a regular photo / upload from files.
                         </span>
                       </>
                     )}
@@ -1024,6 +1063,13 @@ export function LogMovieModal({
           </form>
         )}
       </div>
+
+      {scannerOpen && (
+        <TicketScanModal
+          onClose={() => setScannerOpen(false)}
+          onComplete={handleScannedTicketDataUrl}
+        />
+      )}
     </div>
   );
 }
