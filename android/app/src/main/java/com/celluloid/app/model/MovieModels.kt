@@ -146,6 +146,35 @@ data class SearchMovieResult(
     val genres: List<String>,
 )
 
+data class EnrichLogsResult(
+    val scanned: Int,
+    val updated: Int,
+    val unchanged: Int,
+    val failed: Int,
+    val source: String,
+    val logs: List<MovieLog>,
+)
+
+data class DuplicateGroup(
+    val key: String,
+    val title: String,
+    val releaseYear: Int,
+    val keep: MovieLog,
+    val duplicates: List<MovieLog>,
+)
+
+data class DuplicateScanResult(
+    val groupCount: Int,
+    val duplicateCount: Int,
+    val groups: List<DuplicateGroup>,
+)
+
+data class RemoveDuplicatesResult(
+    val removed: Int,
+    val groupsCleaned: Int,
+    val logs: List<MovieLog>,
+)
+
 object Formatters {
     val MONTHS_SHORT = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
 

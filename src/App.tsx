@@ -328,10 +328,13 @@ export default function App() {
     }
   }
 
-  async function handleImportDrafts(drafts: MovieLogDraft[]): Promise<number> {
-    const imported = await importMovieLogsBatch(drafts);
+  async function handleImportDrafts(
+    drafts: MovieLogDraft[],
+    skipDuplicates: boolean
+  ): Promise<{ imported: number; skipped: number }> {
+    const result = await importMovieLogsBatch(drafts, skipDuplicates);
     await refreshArchive();
-    return imported;
+    return result;
   }
 
   function handleAuthenticated(user: AuthUser) {
@@ -912,6 +915,7 @@ export default function App() {
             onClose={() => setSettingsOpen(false)}
             onSaveSettings={handleSaveSettings}
             onImportDrafts={handleImportDrafts}
+            onLogsUpdated={setLogs}
           />
         )}
 

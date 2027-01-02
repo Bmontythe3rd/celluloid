@@ -18,11 +18,14 @@ import com.celluloid.app.data.CelluloidApiClient
 import com.celluloid.app.data.UnauthorizedException
 import com.celluloid.app.model.AuthStatus
 import com.celluloid.app.model.AuthUser
+import com.celluloid.app.model.DuplicateScanResult
+import com.celluloid.app.model.EnrichLogsResult
 import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
 import com.celluloid.app.model.PasskeyInfo
 import com.celluloid.app.model.Pending2fa
+import com.celluloid.app.model.RemoveDuplicatesResult
 import com.celluloid.app.model.SearchMovieResult
 import com.celluloid.app.model.TheaterDetails
 import com.celluloid.app.model.TheaterSuggestion
@@ -993,6 +996,40 @@ class CelluloidViewModel(application: Application) : AndroidViewModel(applicatio
 
             val dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
             api.uploadTicketStub(url, authToken, dataUrl)
+        }
+    }
+
+    suspend fun enrichArchiveMetadata(forceAll: Boolean = false): Result<EnrichLogsResult> {
+        val url = _uiState.value.serverUrl
+        if (url.isBlank() || authToken.isBlank()) {
+            return Result.failure(IllegalStateException("Not connected to server."))
+        }
+        return runCatching {
+            api.enrichLogs(url, authToken, forceAll)
+        }.onSuccess { result ->
+            _uiState.update { it.copy(logs = result.logs) }
+        }
+    }
+
+    suspend fun scanArchiveDuplicates(): Result<DuplicateScanResult> {
+        val url = _uiState.value.serverUrl
+        if (url.isBlank() || authToken.isBlank()) {
+            return Result.failure(IllegalStateException("Not connected to server."))
+        }
+        return runCatching {
+            api.scanDuplicates(url, authToken)
+        }
+    }
+
+    suspend fun removeArchiveDuplicates(mergeMetadata: Boolean = true): Result<RemoveDuplicatesResult> {
+        val url = _uiState.value.serverUrl
+        if (url.isBlank() || authToken.isBlank()) {
+            return Result.failure(IllegalStateException("Not connected to server."))
+        }
+        return runCatching {
+            api.removeDuplicates(url, authToken, mergeMetadata)
+        }.onSuccess { result ->
+            _uiState.update { it.copy(logs = result.logs) }
         }
     }
 }

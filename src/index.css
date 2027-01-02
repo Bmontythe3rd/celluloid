@@ -3018,4 +3018,60 @@ button {
   flex-wrap: wrap;
 }
 
+/* Archive Maintenance Cards (Settings) */
+.maintenance-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.maintenance-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.maintenance-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dup-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.dup-preview-row {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #08080a;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dup-preview-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.dup-preview-meta {
+  font-size: 11px;
+  color: var(--silver);
+}
+
+
 

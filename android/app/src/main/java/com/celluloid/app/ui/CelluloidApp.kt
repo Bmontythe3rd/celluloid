@@ -117,6 +117,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.celluloid.app.R
+import com.celluloid.app.model.DuplicateScanResult
 import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
@@ -706,6 +707,9 @@ fun CelluloidApp(viewModel: CelluloidViewModel) {
             initialGoal = state.settings.annualGoal,
             initialTmdbKey = state.settings.tmdbApiKey,
             isAdmin = state.currentUser?.role == "admin",
+            authenticated = state.authenticated,
+            logs = state.logs,
+            viewModel = viewModel,
             hasServerTmdbKey = state.settings.hasServerTmdbKey,
             hasSavedGoogleMapsKey = state.settings.hasSavedGoogleMapsKey,
             hasServerGoogleMapsKey = state.settings.hasServerGoogleMapsKey,
@@ -2338,6 +2342,9 @@ private fun SettingsSheet(
     initialGoal: Int,
     initialTmdbKey: String,
     isAdmin: Boolean,
+    authenticated: Boolean,
+    logs: List<MovieLog>,
+    viewModel: CelluloidViewModel,
     hasServerTmdbKey: Boolean,
     hasSavedGoogleMapsKey: Boolean,
     hasServerGoogleMapsKey: Boolean,
@@ -2345,10 +2352,29 @@ private fun SettingsSheet(
     onSave: (String, Int, String?, String?, Boolean) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     var serverUrl by remember { mutableStateOf(initialServerUrl) }
     var goalText by remember { mutableStateOf(initialGoal.toString()) }
     var tmdbKey by remember { mutableStateOf(initialTmdbKey) }
     var googleMapsKey by remember { mutableStateOf("") }
+
+    var enriching by remember { mutableStateOf(false) }
+    var scanningDups by remember { mutableStateOf(false) }
+    var removingDups by remember { mutableStateOf(false) }
+    var dupResult by remember { mutableStateOf<DuplicateScanResult?>(null) }
+    var maintenanceStatus by remember { mutableStateOf<String?>(null) }
+    var maintenanceError by remember { mutableStateOf<String?>(null) }
+
+    val missingMetadataCount = remember(logs) {
+        logs.count { l ->
+            l.posterUrl.isBlank() ||
+                l.backdropUrl.isBlank() ||
+                l.director.isBlank() ||
+                l.runtimeMinutes <= 0 ||
+                l.genres.isEmpty() ||
+                l.tmdbId <= 0
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2444,6 +2470,256 @@ private fun SettingsSheet(
             ) {
                 Text("Save & Sync", fontWeight = FontWeight.SemiBold)
             }
+
+            if (authenticated) {
+                HorizontalDivider(color = HairlineBorder)
+                Text(
+                    text = "ARCHIVE MAINTENANCE",
+                    color = SecondaryText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.sp,
+                )
+
+                // 1. Scan & Update Posters & Metadata
+                Surface(
+                    color = CardSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "Scan & Update Posters & Metadata",
+                            color = WarmIvory,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (missingMetadataCount > 0) {
+                                "$missingMetadataCount film${if (missingMetadataCount == 1) "" else "s"} missing posters or metadata (e.g. from CSV imports)."
+                            } else {
+                                "All ${logs.size} logged films have posters and metadata."
+                            },
+                            color = SecondaryText,
+                            fontSize = 12.sp,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    maintenanceError = null
+                                    maintenanceStatus = null
+                                    enriching = true
+                                    scope.launch {
+                                        viewModel.enrichArchiveMetadata(forceAll = false)
+                                            .onSuccess { res ->
+                                                val src = if (res.source == "tmdb") "TMDB" else "catalog"
+                                                maintenanceStatus = if (res.scanned == 0) {
+                                                    "All films already have posters and metadata."
+                                                } else {
+                                                    "Updated ${res.updated} of ${res.scanned} films via $src" +
+                                                        if (res.failed > 0) " (${res.failed} unmatched)." else "."
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                maintenanceError = err.message ?: "Metadata scan failed."
+                                            }
+                                        enriching = false
+                                    }
+                                },
+                                enabled = !enriching && logs.isNotEmpty() && missingMetadataCount > 0,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = WarmIvory,
+                                    contentColor = ObsidianBg,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (enriching) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ObsidianBg,
+                                    )
+                                } else {
+                                    Text("Update Missing ($missingMetadataCount)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    maintenanceError = null
+                                    maintenanceStatus = null
+                                    enriching = true
+                                    scope.launch {
+                                        viewModel.enrichArchiveMetadata(forceAll = true)
+                                            .onSuccess { res ->
+                                                val src = if (res.source == "tmdb") "TMDB" else "catalog"
+                                                maintenanceStatus = "Refreshed ${res.updated} of ${res.scanned} films via $src."
+                                            }
+                                            .onFailure { err ->
+                                                maintenanceError = err.message ?: "Metadata refresh failed."
+                                            }
+                                        enriching = false
+                                    }
+                                },
+                                enabled = !enriching && logs.isNotEmpty(),
+                                shape = CircleShape,
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, tint = WarmIvory, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Refresh All", color = WarmIvory, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                // 2. Duplicate Cleaner (Preserves Rewatches)
+                Surface(
+                    color = CardSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "Remove Duplicate Entries (Non-Rewatches)",
+                            color = WarmIvory,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Scans for repeated films not marked as Rewatch. Keeps the richest entry and merges any missing review, rating, or ticket stub.",
+                            color = SecondaryText,
+                            fontSize = 12.sp,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    maintenanceError = null
+                                    maintenanceStatus = null
+                                    scanningDups = true
+                                    scope.launch {
+                                        viewModel.scanArchiveDuplicates()
+                                            .onSuccess { res ->
+                                                dupResult = res
+                                                if (res.duplicateCount == 0) {
+                                                    maintenanceStatus = "No non-rewatch duplicates found."
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                maintenanceError = err.message ?: "Duplicate scan failed."
+                                            }
+                                        scanningDups = false
+                                    }
+                                },
+                                enabled = !scanningDups && !removingDups && logs.size >= 2,
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    if (scanningDups) "Scanning..." else "Scan Duplicates",
+                                    color = WarmIvory,
+                                    fontSize = 12.sp,
+                                )
+                            }
+
+                            val dupCount = dupResult?.duplicateCount ?: 0
+                            if (dupCount > 0) {
+                                Button(
+                                    onClick = {
+                                        maintenanceError = null
+                                        maintenanceStatus = null
+                                        removingDups = true
+                                        scope.launch {
+                                            viewModel.removeArchiveDuplicates(mergeMetadata = true)
+                                                .onSuccess { res ->
+                                                    dupResult = DuplicateScanResult(0, 0, emptyList())
+                                                    maintenanceStatus =
+                                                        "Removed ${res.removed} duplicate${if (res.removed == 1) "" else "s"} across ${res.groupsCleaned} film${if (res.groupsCleaned == 1) "" else "s"} (rewatches kept)."
+                                                }
+                                                .onFailure { err ->
+                                                    maintenanceError = err.message ?: "Failed to remove duplicates."
+                                                }
+                                            removingDups = false
+                                        }
+                                    },
+                                    enabled = !removingDups,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CinemaCrimson,
+                                        contentColor = WarmIvory,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        if (removingDups) "Removing..." else "Remove ($dupCount)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+
+                        dupResult?.takeIf { it.duplicateCount > 0 }?.let { scan ->
+                            HorizontalDivider(color = HairlineBorder)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                scan.groups.take(8).forEach { group ->
+                                    Surface(
+                                        color = ObsidianBg,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, HairlineBorder),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Text(
+                                                text = if (group.releaseYear > 0) "${group.title} (${group.releaseYear})" else group.title,
+                                                color = WarmIvory,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                text = "Keep ${group.keep.watchedDate} · Remove ${group.duplicates.size} duplicate${if (group.duplicates.size == 1) "" else "s"}",
+                                                color = SecondaryText,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (scan.groups.size > 8) {
+                                    Text(
+                                        "+ ${scan.groups.size - 8} more duplicate groups",
+                                        color = MutedText,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                maintenanceStatus?.let { msg ->
+                    Text(msg, color = WarmIvory, fontSize = 12.5.sp)
+                }
+                maintenanceError?.let { err ->
+                    Text(err, color = CinemaCrimson, fontSize = 12.5.sp)
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
         }
     }

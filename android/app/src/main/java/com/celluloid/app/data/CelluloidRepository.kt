@@ -3,12 +3,16 @@ package com.celluloid.app.data
 import com.celluloid.app.model.AppLoginStart
 import com.celluloid.app.model.AuthStatus
 import com.celluloid.app.model.AuthUser
+import com.celluloid.app.model.DuplicateGroup
+import com.celluloid.app.model.DuplicateScanResult
+import com.celluloid.app.model.EnrichLogsResult
 import com.celluloid.app.model.Formatters
 import com.celluloid.app.model.LoginResult
 import com.celluloid.app.model.MovieLog
 import com.celluloid.app.model.MovieLogDraft
 import com.celluloid.app.model.PasskeyInfo
 import com.celluloid.app.model.Pending2fa
+import com.celluloid.app.model.RemoveDuplicatesResult
 import com.celluloid.app.model.SearchMovieResult
 import com.celluloid.app.model.TheaterDetails
 import com.celluloid.app.model.TheaterSuggestion
@@ -503,6 +507,112 @@ class CelluloidApiClient {
             throw IllegalStateException("Server did not return a ticket stub URL.")
         }
         url
+    }
+
+    suspend fun enrichLogs(
+        baseUrl: String,
+        token: String,
+        forceAll: Boolean = false,
+    ): EnrichLogsResult = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val body = JSONObject().apply { put("forceAll", forceAll) }
+        val json = try {
+            requestJson(
+                method = "POST",
+                urlStr = "$normalized/api/logs/enrich",
+                body = body,
+                token = token,
+                readTimeoutMs = 120000,
+            )
+        } catch (err: IllegalStateException) {
+            if (err.message?.contains("HTTP 404") == true) {
+                throw IllegalStateException(
+                    "Your Celluloid server doesn't have metadata scanning yet. Pull main and rebuild Docker on your server first."
+                )
+            }
+            throw err
+        }
+        val arr = json.optJSONArray("logs") ?: JSONArray()
+        val parsedLogs = mutableListOf<MovieLog>()
+        for (i in 0 until arr.length()) {
+            parsedLogs.add(parseMovieLog(arr.getJSONObject(i)))
+        }
+        EnrichLogsResult(
+            scanned = json.optInt("scanned", 0),
+            updated = json.optInt("updated", 0),
+            unchanged = json.optInt("unchanged", 0),
+            failed = json.optInt("failed", 0),
+            source = json.optString("source", "catalog"),
+            logs = parsedLogs,
+        )
+    }
+
+    suspend fun scanDuplicates(
+        baseUrl: String,
+        token: String,
+    ): DuplicateScanResult = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val json = try {
+            requestJson("GET", "$normalized/api/logs/duplicates", token = token)
+        } catch (err: IllegalStateException) {
+            if (err.message?.contains("HTTP 404") == true) {
+                throw IllegalStateException(
+                    "Your Celluloid server doesn't have duplicate scanning yet. Pull main and rebuild Docker on your server first."
+                )
+            }
+            throw err
+        }
+        val groupsArr = json.optJSONArray("groups") ?: JSONArray()
+        val groups = mutableListOf<DuplicateGroup>()
+        for (i in 0 until groupsArr.length()) {
+            val g = groupsArr.getJSONObject(i)
+            val keep = parseMovieLog(g.getJSONObject("keep"))
+            val dupsArr = g.optJSONArray("duplicates") ?: JSONArray()
+            val dups = mutableListOf<MovieLog>()
+            for (j in 0 until dupsArr.length()) {
+                dups.add(parseMovieLog(dupsArr.getJSONObject(j)))
+            }
+            groups.add(
+                DuplicateGroup(
+                    key = g.optString("key", keep.id),
+                    title = g.optString("title", keep.title),
+                    releaseYear = g.optInt("releaseYear", keep.releaseYear),
+                    keep = keep,
+                    duplicates = dups,
+                )
+            )
+        }
+        DuplicateScanResult(
+            groupCount = json.optInt("groupCount", groups.size),
+            duplicateCount = json.optInt("duplicateCount", groups.sumOf { it.duplicates.size }),
+            groups = groups,
+        )
+    }
+
+    suspend fun removeDuplicates(
+        baseUrl: String,
+        token: String,
+        mergeMetadata: Boolean = true,
+    ): RemoveDuplicatesResult = withContext(Dispatchers.IO) {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val body = JSONObject().apply { put("mergeMetadata", mergeMetadata) }
+        val json = requestJson(
+            method = "POST",
+            urlStr = "$normalized/api/logs/duplicates/remove",
+            body = body,
+            token = token,
+            readTimeoutMs = 30000,
+        )
+        val arr = json.optJSONArray("logs") ?: JSONArray()
+        val parsedLogs = mutableListOf<MovieLog>()
+        for (i in 0 until arr.length()) {
+            parsedLogs.add(parseMovieLog(arr.getJSONObject(i)))
+        }
+        RemoveDuplicatesResult(
+            removed = json.optInt("removed", 0),
+            groupsCleaned = json.optInt("groupsCleaned", 0),
+            logs = parsedLogs,
+        )
     }
 
     private fun parseAuthUser(obj: JSONObject): AuthUser = AuthUser(

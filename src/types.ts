@@ -135,3 +135,33 @@ export interface SearchMovieResult {
 
 export type ViewMode = 'grid' | 'journal' | 'scrapbook';
 export type SortMode = 'watched-desc' | 'watched-asc' | 'rating-desc' | 'release-desc' | 'title-asc';
+
+export interface EnrichLogsResult {
+  scanned: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+  source: 'tmdb' | 'catalog';
+  failures: Array<{ id: string; title: string; reason: string }>;
+  logs: MovieLog[];
+}
+
+export interface DuplicateGroup {
+  key: string;
+  title: string;
+  releaseYear: number;
+  keep: MovieLog;
+  duplicates: MovieLog[];
+}
+
+export interface DuplicateScanResult {
+  groupCount: number;
+  duplicateCount: number;
+  groups: DuplicateGroup[];
+}
+
+export interface RemoveDuplicatesResult {
+  removed: number;
+  groupsCleaned: number;
+  logs: MovieLog[];
+}

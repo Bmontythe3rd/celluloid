@@ -1,6 +1,9 @@
 import type {
+  DuplicateScanResult,
+  EnrichLogsResult,
   MovieLog,
   MovieLogDraft,
+  RemoveDuplicatesResult,
   SearchMovieResult,
   TheaterDetails,
   TheaterSuggestion,
@@ -53,13 +56,34 @@ export async function deleteMovieLog(logId: string): Promise<void> {
   });
 }
 
-export async function importMovieLogsBatch(drafts: MovieLogDraft[]): Promise<number> {
+export async function importMovieLogsBatch(
+  drafts: MovieLogDraft[],
+  skipDuplicates = false
+): Promise<{ imported: number; skipped: number }> {
   const clean = drafts.map(sanitizeMovieDraft);
-  const data = await apiJson<{ imported: number }>('/api/logs/import', {
+  const data = await apiJson<{ imported: number; skipped?: number }>('/api/logs/import', {
     method: 'POST',
-    body: JSON.stringify({ logs: clean }),
+    body: JSON.stringify({ logs: clean, skipDuplicates }),
   });
-  return data.imported;
+  return { imported: data.imported, skipped: data.skipped ?? 0 };
+}
+
+export async function enrichMovieLogs(forceAll = false): Promise<EnrichLogsResult> {
+  return apiJson<EnrichLogsResult>('/api/logs/enrich', {
+    method: 'POST',
+    body: JSON.stringify({ forceAll }),
+  });
+}
+
+export async function scanDuplicateLogs(): Promise<DuplicateScanResult> {
+  return apiJson<DuplicateScanResult>('/api/logs/duplicates');
+}
+
+export async function removeDuplicateLogs(mergeMetadata = true): Promise<RemoveDuplicatesResult> {
+  return apiJson<RemoveDuplicatesResult>('/api/logs/duplicates/remove', {
+    method: 'POST',
+    body: JSON.stringify({ mergeMetadata }),
+  });
 }
 
 export async function fetchSettings(): Promise<UserSettings> {

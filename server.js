@@ -44,6 +44,7 @@ import {
   deleteSessionByTokenHash,
   disableTotp,
   enableTotp,
+  findNonRewatchDuplicateGroups,
   getAllowSelfRegistration,
   getAuthChallenge,
   getDatabasePath,
@@ -59,11 +60,14 @@ import {
   getUserRecoveryHashes,
   getUserSettings,
   importMovieLogs,
+  importMovieLogsDetailed,
   listMovieLogs,
   listUserPasskeys,
   listUserSessions,
   listUsersWithStats,
   needsInitialSetup,
+  normalizeFilmTitle,
+  removeNonRewatchDuplicates,
   renamePasskey,
   saveTicketFile,
   saveUserSettings,
@@ -71,6 +75,7 @@ import {
   toPublicPasskey,
   toPublicUser,
   updateMovieLog,
+  updateMovieLogMetadata,
   updatePasskeyUsage,
   updateRecoveryCodes,
   updateUserPassword,
@@ -969,12 +974,255 @@ app.post('/api/logs/import', requireAuth, (req, res) => {
   if (items.length === 0) {
     return res.status(400).json({ error: 'No movie entries provided for import' });
   }
+  const skipDuplicates = Boolean(req.body?.skipDuplicates);
   try {
-    const created = importMovieLogs(req.user.id, items);
-    res.status(201).json({ imported: created.length, logs: created });
+    const { created, skipped } = importMovieLogsDetailed(req.user.id, items, { skipDuplicates });
+    res.status(201).json({ imported: created.length, skipped, logs: created });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Import failed' });
   }
+});
+
+// ============================================================================
+// Archive Maintenance — Duplicate Detection (Preserves Rewatches) & Metadata Scan
+// ============================================================================
+
+app.get('/api/logs/duplicates', requireAuth, (req, res) => {
+  res.json(findNonRewatchDuplicateGroups(req.user.id));
+});
+
+app.post('/api/logs/duplicates/remove', requireAuth, (req, res) => {
+  const mergeMetadata = req.body?.mergeMetadata !== false;
+  try {
+    const result = removeNonRewatchDuplicates(req.user.id, { mergeMetadata });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Could not remove duplicate entries.',
+    });
+  }
+});
+
+function pickBestMovieCandidate(results, targetTitle, targetYear) {
+  if (!Array.isArray(results) || results.length === 0) return null;
+  const normTarget = normalizeFilmTitle(targetTitle);
+  let best = null;
+  let bestScore = -1;
+
+  for (const item of results) {
+    const itemTitle = String(item.title ?? item.original_title ?? '').trim();
+    const normItem = normalizeFilmTitle(itemTitle);
+    const itemYear =
+      typeof item.releaseYear === 'number'
+        ? item.releaseYear
+        : item.release_date
+        ? Number.parseInt(String(item.release_date).slice(0, 4), 10) || 0
+        : 0;
+
+    let score = 0;
+    if (normItem && normItem === normTarget) {
+      score += 100;
+    } else if (normItem && normTarget && (normItem.includes(normTarget) || normTarget.includes(normItem))) {
+      score += 35;
+    }
+    if (targetYear > 0 && itemYear > 0) {
+      const diff = Math.abs(itemYear - targetYear);
+      if (diff === 0) score += 60;
+      else if (diff === 1) score += 25;
+      else if (diff <= 2) score += 8;
+      else score -= 15;
+    }
+    if (item.poster_path || item.posterUrl) score += 12;
+    if (typeof item.popularity === 'number' && Number.isFinite(item.popularity)) {
+      score += Math.min(10, item.popularity / 15);
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+  return bestScore >= 20 ? best : results[0];
+}
+
+async function fetchEnrichedMetadata(log, tmdbAuth) {
+  if (tmdbAuth) {
+    let movieId = Number(log.tmdbId) || 0;
+    if (!movieId) {
+      let searchData = await tmdbFetch('/search/movie', tmdbAuth, {
+        query: log.title,
+        include_adult: 'false',
+        language: 'en-US',
+        page: '1',
+        ...(log.releaseYear > 0 ? { year: String(log.releaseYear) } : {}),
+      });
+      let candidates = Array.isArray(searchData.results) ? searchData.results : [];
+      if (candidates.length === 0 && log.releaseYear > 0) {
+        searchData = await tmdbFetch('/search/movie', tmdbAuth, {
+          query: log.title,
+          include_adult: 'false',
+          language: 'en-US',
+          page: '1',
+        });
+        candidates = Array.isArray(searchData.results) ? searchData.results : [];
+      }
+      const match = pickBestMovieCandidate(candidates, log.title, log.releaseYear);
+      if (!match || !match.id) return null;
+      movieId = Number(match.id) || 0;
+    }
+
+    if (!movieId) return null;
+    const detail = await tmdbFetch(`/movie/${movieId}`, tmdbAuth, {
+      append_to_response: 'credits',
+      language: 'en-US',
+    });
+    const crew = Array.isArray(detail.credits?.crew) ? detail.credits.crew : [];
+    const directors = crew
+      .filter((person) => person.job === 'Director' && person.name)
+      .map((person) => person.name);
+
+    return {
+      tmdbId: Number(detail.id) || movieId,
+      releaseYear: detail.release_date
+        ? Number.parseInt(String(detail.release_date).slice(0, 4), 10) || 0
+        : 0,
+      director: directors.slice(0, 2).join(', '),
+      posterUrl: detail.poster_path ? `${TMDB_IMG_POSTER}${detail.poster_path}` : '',
+      backdropUrl: detail.backdrop_path ? `${TMDB_IMG_BACKDROP}${detail.backdrop_path}` : '',
+      runtimeMinutes: Number.isInteger(detail.runtime) ? detail.runtime : 0,
+      genres: Array.isArray(detail.genres)
+        ? detail.genres.map((g) => String(g.name ?? '')).filter(Boolean).slice(0, 6)
+        : [],
+    };
+  }
+
+  const results = await searchItunesMovies(log.title);
+  const match = pickBestMovieCandidate(results, log.title, log.releaseYear);
+  if (!match) return null;
+  return {
+    tmdbId: 0,
+    releaseYear: match.releaseYear || 0,
+    director: match.director || '',
+    posterUrl: match.posterUrl || '',
+    backdropUrl: match.backdropUrl || '',
+    runtimeMinutes: match.runtimeMinutes || 0,
+    genres: Array.isArray(match.genres) ? match.genres : [],
+  };
+}
+
+function logNeedsMetadata(log) {
+  return (
+    !log.posterUrl ||
+    !log.backdropUrl ||
+    !log.director ||
+    !log.runtimeMinutes ||
+    !Array.isArray(log.genres) ||
+    log.genres.length === 0 ||
+    !log.tmdbId
+  );
+}
+
+app.post('/api/logs/enrich', requireAuth, async (req, res) => {
+  const forceAll = Boolean(req.body?.forceAll);
+  const tmdbAuth = getTmdbAuth(getEffectiveTmdbKey(req.get('x-tmdb-key') || ''));
+  const source = tmdbAuth ? 'tmdb' : 'catalog';
+
+  const allLogs = listMovieLogs(req.user.id);
+  const targets = forceAll ? allLogs : allLogs.filter(logNeedsMetadata);
+
+  if (targets.length === 0) {
+    return res.json({
+      scanned: 0,
+      updated: 0,
+      unchanged: 0,
+      failed: 0,
+      source,
+      failures: [],
+      logs: allLogs,
+    });
+  }
+
+  const lookupCache = new Map();
+  let updated = 0;
+  let unchanged = 0;
+  const failures = [];
+
+  // Deduplicate lookup keys first so rewatches or repeated entries share one API call
+  const uniqueKeys = [];
+  const keyToSampleLog = new Map();
+  for (const log of targets) {
+    const key =
+      log.tmdbId > 0
+        ? `tmdb:${log.tmdbId}`
+        : `${normalizeFilmTitle(log.title)}|${log.releaseYear || 0}`;
+    if (!keyToSampleLog.has(key)) {
+      keyToSampleLog.set(key, log);
+      uniqueKeys.push(key);
+    }
+  }
+
+  const CONCURRENCY = 4;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < uniqueKeys.length) {
+      const idx = cursor++;
+      const key = uniqueKeys[idx];
+      const sampleLog = keyToSampleLog.get(key);
+      try {
+        const meta = await fetchEnrichedMetadata(sampleLog, tmdbAuth);
+        lookupCache.set(key, { ok: true, meta });
+      } catch (err) {
+        lookupCache.set(key, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Metadata lookup failed',
+        });
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, uniqueKeys.length) }, () => worker())
+  );
+
+  for (const log of targets) {
+    const key =
+      log.tmdbId > 0
+        ? `tmdb:${log.tmdbId}`
+        : `${normalizeFilmTitle(log.title)}|${log.releaseYear || 0}`;
+    const entry = lookupCache.get(key);
+    if (!entry || !entry.ok) {
+      failures.push({
+        id: log.id,
+        title: log.title,
+        reason: entry?.error || 'Lookup failed',
+      });
+      continue;
+    }
+    if (!entry.meta) {
+      failures.push({
+        id: log.id,
+        title: log.title,
+        reason: 'No matching film found',
+      });
+      continue;
+    }
+    const result = updateMovieLogMetadata(req.user.id, log.id, entry.meta, { force: forceAll });
+    if (result?.updated) {
+      updated += 1;
+    } else {
+      unchanged += 1;
+    }
+  }
+
+  return res.json({
+    scanned: targets.length,
+    updated,
+    unchanged,
+    failed: failures.length,
+    source,
+    failures: failures.slice(0, 20),
+    logs: listMovieLogs(req.user.id),
+  });
 });
 
 app.put('/api/logs/:id', requireAuth, (req, res) => {

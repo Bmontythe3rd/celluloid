@@ -1155,6 +1155,392 @@ export function deleteMovieLog(userId, id) {
   return result.changes > 0;
 }
 
+export function normalizeFilmTitle(raw) {
+  return String(raw ?? '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function areSameFilm(a, b) {
+  const tmdbA = Number(a.tmdbId) || 0;
+  const tmdbB = Number(b.tmdbId) || 0;
+  if (tmdbA > 0 && tmdbB > 0) {
+    return tmdbA === tmdbB;
+  }
+  const titleA = normalizeFilmTitle(a.title);
+  const titleB = normalizeFilmTitle(b.title);
+  if (!titleA || titleA !== titleB) return false;
+  const yearA = Number(a.releaseYear) || 0;
+  const yearB = Number(b.releaseYear) || 0;
+  return yearA === yearB || yearA === 0 || yearB === 0;
+}
+
+function scoreLogRichness(log) {
+  let score = 0;
+  if (log.ticketStubUrl) score += 60;
+  if (log.review && log.review.trim().length > 0) {
+    score += 35 + Math.min(15, Math.floor(log.review.trim().length / 40));
+  }
+  if (log.rating > 0) score += 25;
+  if (log.theaterPlaceId) score += 18;
+  else if (log.theaterName) score += 14;
+  if (log.venue) score += 8;
+  if (log.liked) score += 8;
+  if (log.posterUrl) score += 10;
+  if (log.backdropUrl) score += 5;
+  if (log.tmdbId > 0) score += 8;
+  if (log.director) score += 4;
+  if (log.runtimeMinutes > 0) score += 3;
+  if (Array.isArray(log.tags) && log.tags.length > 0) score += Math.min(6, log.tags.length * 2);
+  return score;
+}
+
+export function importMovieLogsDetailed(userId, items, { skipDuplicates = false } = {}) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { created: [], skipped: 0 };
+  }
+  const existingNonRewatches = skipDuplicates
+    ? listMovieLogs(userId).filter((l) => !l.rewatch)
+    : [];
+  const seenNonRewatches = [...existingNonRewatches];
+  const created = [];
+  let skipped = 0;
+
+  db.exec('BEGIN');
+  try {
+    for (const item of items) {
+      const clean = sanitizeLogInput(item);
+      if (skipDuplicates && !clean.rewatch) {
+        const isDup = seenNonRewatches.some((other) => areSameFilm(other, clean));
+        if (isDup) {
+          skipped += 1;
+          continue;
+        }
+      }
+      const ownedTicketStubUrl = resolveOwnedTicketStubUrl(userId, clean.ticketStubUrl);
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      stmtInsertLog.run(
+        id,
+        userId,
+        clean.title,
+        clean.releaseYear,
+        clean.watchedDate,
+        clean.watchedYear,
+        clean.rating,
+        clean.review,
+        clean.director,
+        clean.posterUrl,
+        clean.backdropUrl,
+        clean.runtimeMinutes,
+        JSON.stringify(clean.genres),
+        JSON.stringify(clean.tags),
+        clean.tmdbId,
+        clean.venue,
+        clean.theaterName,
+        clean.theaterPlaceId,
+        ownedTicketStubUrl,
+        clean.rewatch ? 1 : 0,
+        clean.liked ? 1 : 0,
+        now,
+        now
+      );
+      const saved = rowToLog(stmtGetLogByIdAndUser.get(id, userId));
+      created.push(saved);
+      if (!saved.rewatch) {
+        seenNonRewatches.push(saved);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { created, skipped };
+}
+
+export function updateMovieLogMetadata(userId, id, meta, { force = false } = {}) {
+  const existingRow = stmtGetLogByIdAndUser.get(id, userId);
+  if (!existingRow) return null;
+  const existing = rowToLog(existingRow);
+
+  const nextReleaseYear =
+    (force || existing.releaseYear === 0) &&
+    Number.isInteger(meta.releaseYear) &&
+    meta.releaseYear >= 1888 &&
+    meta.releaseYear <= 2100
+      ? meta.releaseYear
+      : existing.releaseYear;
+
+  const cleanDirector = String(meta.director ?? '').trim().slice(0, 150);
+  const nextDirector = (force || !existing.director) && cleanDirector ? cleanDirector : existing.director;
+
+  const cleanPoster = sanitizeUrl(meta.posterUrl);
+  const nextPoster = (force || !existing.posterUrl) && cleanPoster ? cleanPoster : existing.posterUrl;
+
+  const cleanBackdrop = sanitizeUrl(meta.backdropUrl);
+  const nextBackdrop =
+    (force || !existing.backdropUrl) && cleanBackdrop ? cleanBackdrop : existing.backdropUrl;
+
+  const cleanRuntime = Math.max(0, Math.min(1500, Number.parseInt(String(meta.runtimeMinutes ?? 0), 10) || 0));
+  const nextRuntime =
+    (force || existing.runtimeMinutes === 0) && cleanRuntime > 0
+      ? cleanRuntime
+      : existing.runtimeMinutes;
+
+  const cleanGenres = sanitizeStringArray(meta.genres, 10, 40, false);
+  const nextGenres =
+    (force || existing.genres.length === 0) && cleanGenres.length > 0
+      ? cleanGenres
+      : existing.genres;
+
+  const cleanTmdb = Math.max(0, Math.min(99999999, Number.parseInt(String(meta.tmdbId ?? 0), 10) || 0));
+  const nextTmdb = (force || existing.tmdbId === 0) && cleanTmdb > 0 ? cleanTmdb : existing.tmdbId;
+
+  const changed =
+    nextReleaseYear !== existing.releaseYear ||
+    nextDirector !== existing.director ||
+    nextPoster !== existing.posterUrl ||
+    nextBackdrop !== existing.backdropUrl ||
+    nextRuntime !== existing.runtimeMinutes ||
+    nextTmdb !== existing.tmdbId ||
+    JSON.stringify(nextGenres) !== JSON.stringify(existing.genres);
+
+  if (!changed) {
+    return { log: existing, updated: false };
+  }
+
+  const now = new Date().toISOString();
+  stmtUpdateLog.run(
+    existing.title,
+    nextReleaseYear,
+    existing.watchedDate,
+    existing.watchedYear,
+    existing.rating,
+    existing.review,
+    nextDirector,
+    nextPoster,
+    nextBackdrop,
+    nextRuntime,
+    JSON.stringify(nextGenres),
+    JSON.stringify(existing.tags),
+    nextTmdb,
+    existing.venue,
+    existing.theaterName,
+    existing.theaterPlaceId,
+    existing.ticketStubUrl,
+    existing.rewatch ? 1 : 0,
+    existing.liked ? 1 : 0,
+    now,
+    id,
+    userId
+  );
+
+  return { log: rowToLog(stmtGetLogByIdAndUser.get(id, userId)), updated: true };
+}
+
+export function findNonRewatchDuplicateGroups(userId) {
+  const allLogs = listMovieLogs(userId);
+  // Strictly exclude any entry marked as a rewatch
+  const candidates = allLogs.filter((l) => !l.rewatch);
+  const n = candidates.length;
+  if (n < 2) {
+    return { groupCount: 0, duplicateCount: 0, groups: [] };
+  }
+
+  // Union-Find so tmdbId matches and (normalizedTitle, releaseYear) matches cluster cleanly
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (i) => {
+    let x = i;
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (areSameFilm(candidates[i], candidates[j])) {
+        union(i, j);
+      }
+    }
+  }
+
+  const buckets = new Map();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    const arr = buckets.get(root) || [];
+    arr.push(candidates[i]);
+    buckets.set(root, arr);
+  }
+
+  const groups = [];
+  let duplicateCount = 0;
+
+  for (const items of buckets.values()) {
+    if (items.length < 2) continue;
+    const sorted = [...items].sort((a, b) => {
+      const diff = scoreLogRichness(b) - scoreLogRichness(a);
+      if (diff !== 0) return diff;
+      if (a.watchedDate !== b.watchedDate) {
+        return a.watchedDate < b.watchedDate ? -1 : 1;
+      }
+      return a.createdAt < b.createdAt ? -1 : 1;
+    });
+    const [keep, ...duplicates] = sorted;
+    duplicateCount += duplicates.length;
+    groups.push({
+      key: keep.tmdbId > 0 ? `tmdb:${keep.tmdbId}` : `${normalizeFilmTitle(keep.title)}|${keep.releaseYear || 0}`,
+      title: keep.title,
+      releaseYear: keep.releaseYear || duplicates.find((d) => d.releaseYear > 0)?.releaseYear || 0,
+      keep,
+      duplicates,
+    });
+  }
+
+  groups.sort((a, b) => b.duplicates.length - a.duplicates.length || a.title.localeCompare(b.title));
+
+  return {
+    groupCount: groups.length,
+    duplicateCount,
+    groups,
+  };
+}
+
+export function removeNonRewatchDuplicates(userId, { mergeMetadata = true } = {}) {
+  const analysis = findNonRewatchDuplicateGroups(userId);
+  if (analysis.duplicateCount === 0) {
+    return { removed: 0, groupsCleaned: 0, logs: listMovieLogs(userId) };
+  }
+
+  const ticketsToCheck = [];
+  let removed = 0;
+
+  db.exec('BEGIN');
+  try {
+    for (const group of analysis.groups) {
+      const keep = group.keep;
+      const duplicates = group.duplicates;
+
+      if (mergeMetadata) {
+        const mergedReview =
+          keep.review || duplicates.map((d) => d.review).find((r) => r && r.trim().length > 0) || '';
+        const mergedRating =
+          keep.rating > 0 ? keep.rating : duplicates.find((d) => d.rating > 0)?.rating || 0;
+        const mergedLiked = keep.liked || duplicates.some((d) => d.liked);
+        const mergedDirector = keep.director || duplicates.find((d) => d.director)?.director || '';
+        const mergedPoster = keep.posterUrl || duplicates.find((d) => d.posterUrl)?.posterUrl || '';
+        const mergedBackdrop =
+          keep.backdropUrl || duplicates.find((d) => d.backdropUrl)?.backdropUrl || '';
+        const mergedRuntime =
+          keep.runtimeMinutes > 0
+            ? keep.runtimeMinutes
+            : duplicates.find((d) => d.runtimeMinutes > 0)?.runtimeMinutes || 0;
+        const mergedReleaseYear =
+          keep.releaseYear > 0
+            ? keep.releaseYear
+            : duplicates.find((d) => d.releaseYear > 0)?.releaseYear || 0;
+        const mergedTmdbId =
+          keep.tmdbId > 0 ? keep.tmdbId : duplicates.find((d) => d.tmdbId > 0)?.tmdbId || 0;
+        const mergedGenres = sanitizeStringArray(
+          [...keep.genres, ...duplicates.flatMap((d) => d.genres)],
+          10,
+          40,
+          false
+        );
+        const mergedTags = sanitizeStringArray(
+          [...keep.tags, ...duplicates.flatMap((d) => d.tags)],
+          15,
+          40,
+          true
+        );
+
+        let mergedVenue = keep.venue;
+        let mergedTheaterName = keep.theaterName;
+        let mergedTheaterPlaceId = keep.theaterPlaceId;
+        if (!mergedVenue) {
+          const withTheater = duplicates.find((d) => d.venue === 'theater');
+          const withAnyVenue = withTheater || duplicates.find((d) => d.venue);
+          if (withAnyVenue) {
+            mergedVenue = withAnyVenue.venue;
+            mergedTheaterName = withAnyVenue.theaterName;
+            mergedTheaterPlaceId = withAnyVenue.theaterPlaceId;
+          }
+        } else if (mergedVenue === 'theater' && !mergedTheaterPlaceId) {
+          const withPlace = duplicates.find((d) => d.venue === 'theater' && d.theaterPlaceId);
+          if (withPlace) {
+            mergedTheaterName = mergedTheaterName || withPlace.theaterName;
+            mergedTheaterPlaceId = withPlace.theaterPlaceId;
+          } else if (!mergedTheaterName) {
+            mergedTheaterName =
+              duplicates.find((d) => d.venue === 'theater' && d.theaterName)?.theaterName || '';
+          }
+        }
+
+        const mergedTicketStubUrl =
+          keep.ticketStubUrl || duplicates.find((d) => d.ticketStubUrl)?.ticketStubUrl || '';
+
+        const now = new Date().toISOString();
+        stmtUpdateLog.run(
+          keep.title,
+          mergedReleaseYear,
+          keep.watchedDate,
+          keep.watchedYear,
+          mergedRating,
+          mergedReview,
+          mergedDirector,
+          mergedPoster,
+          mergedBackdrop,
+          mergedRuntime,
+          JSON.stringify(mergedGenres),
+          JSON.stringify(mergedTags),
+          mergedTmdbId,
+          mergedVenue,
+          mergedTheaterName,
+          mergedTheaterPlaceId,
+          mergedTicketStubUrl,
+          keep.rewatch ? 1 : 0,
+          mergedLiked ? 1 : 0,
+          now,
+          keep.id,
+          userId
+        );
+      }
+
+      for (const dup of duplicates) {
+        if (dup.ticketStubUrl) {
+          ticketsToCheck.push(dup.ticketStubUrl);
+        }
+        const res = stmtDeleteLog.run(dup.id, userId);
+        if (res.changes > 0) removed += 1;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  for (const ticketUrl of ticketsToCheck) {
+    cleanupUnusedTicketFile(userId, ticketUrl);
+  }
+
+  return {
+    removed,
+    groupsCleaned: analysis.groupCount,
+    logs: listMovieLogs(userId),
+  };
+}
+
 // Per-user + server-wide settings
 export function getUserSettings(userRow) {
   const isAdmin = userRow?.role === 'admin';
